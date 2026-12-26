@@ -1,6 +1,6 @@
 {
   "name": "@batcaverna/web",
-  "version": "3.10.0",
+  "version": "3.10.1",
   "private": true,
   "scripts": {
     "dev": "next dev --turbopack --port 3000",
@@ -10,12 +10,8 @@
   },
   "dependencies": {
     "@batcaverna/types": "*",
-    "@batcaverna/ui": "*",
     "@batcaverna/utils": "*",
     "@supabase/supabase-js": "^2.45.0",
-    "@types/katex": "^0.16.8",
-    "@types/nodemailer": "^8.0.2",
-    "framer-motion": "^11.5.0",
     "jose": "^6.2.10",
     "katex": "^0.18.7",
     "lucide-react": "^0.460.0",
@@ -28,7 +24,9 @@
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
+    "@types/katex": "^0.16.8",
     "@types/node": "^20",
+    "@types/nodemailer": "^8.0.2",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",

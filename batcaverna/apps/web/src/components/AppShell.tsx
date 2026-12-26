@@ -1,8 +1,8 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useMemo } from "react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { BatBrand } from "@/components/BatLogo";
 import { fetchWithAuth, useAuthStore } from "@/stores/auth-store";
 import { useStudySessionStore } from "@/stores/study-session-store";
@@ -99,25 +99,47 @@ const bottomNavItemsBase: NavLink[] = [
   { href: "/perfil?tab=config", label: "Config", icon: "⚙️" },
 ];
 
+/** Rotas pesadas ou secundárias que não devem ser pré-carregadas automaticamente */
+const ROTAS_SEM_PREFETCH = new Set([
+  "/admin",
+  "/musica",
+  "/perfil?tab=config",
+  "/tickets",
+  "/feedback",
+]);
+
 /** Quantas revisões espaçadas venceram — vira o selo vermelho no menu. */
 function useRevisoesPendentes() {
   const [pendentes, setPendentes] = useState(0);
 
   useEffect(() => {
+    let controller: AbortController | null = null;
+    let ativo = true;
+
     const buscar = async () => {
+      controller?.abort();
+      controller = new AbortController();
       try {
-        const res = await fetchWithAuth("/api/revisoes?apenas_contagem=1");
-        if (!res.ok) return;
+        const res = await fetchWithAuth("/api/revisoes?apenas_contagem=1", {
+          signal: controller.signal,
+        });
+        if (!res.ok || !ativo) return;
         const json = await res.json();
-        if (json.success) setPendentes(json.data.vencidas ?? 0);
+        if (ativo && json.success) setPendentes(json.data.vencidas ?? 0);
       } catch {
-        // O selo é um extra: falhar aqui não pode atrapalhar a navegação.
+        // O selo é um extra: falhar ou abortar aqui não atrapalha a navegação.
       }
     };
     buscar();
     // Revisão vence por data, não por minuto: 10 minutos é frequência de sobra.
-    const t = setInterval(buscar, 600_000);
-    return () => clearInterval(t);
+    const t = setInterval(() => {
+      if (document.visibilityState === "visible") buscar();
+    }, 600_000);
+    return () => {
+      ativo = false;
+      clearInterval(t);
+      controller?.abort();
+    };
   }, []);
 
   return pendentes;
@@ -149,7 +171,6 @@ function useNovidadesNaoVistas() {
 
 export default function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const router = useRouter();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [currentTab, setCurrentTab] = useState<string>("");
   const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
@@ -210,20 +231,32 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
   // 1. Sincronizar dados do usuário (avatar, banner, bio, stats) do Supabase
   useEffect(() => {
+    const controller = new AbortController();
+    let ativo = true;
+
     const syncProfile = async () => {
       try {
-        const res = await fetchWithAuth("/api/usuarios/me");
-        if (res.ok) {
+        const res = await fetchWithAuth("/api/usuarios/me", {
+          signal: controller.signal,
+        });
+        if (res.ok && ativo) {
           const json = await res.json();
-          if (json.success && json.data) {
+          if (ativo && json.success && json.data) {
             updateUser(json.data);
           }
         }
-      } catch (e) {
-        console.warn("Erro ao sincronizar perfil:", e);
+      } catch (e: any) {
+        if (e?.name !== "AbortError") {
+          console.warn("Erro ao sincronizar perfil:", e);
+        }
       }
     };
     syncProfile();
+
+    return () => {
+      ativo = false;
+      controller.abort();
+    };
   }, [updateUser]);
 
   const userApelido = storeUser?.apelido || storeUser?.nome || "Soldado";
@@ -231,21 +264,29 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const userRole = storeUser?.role || "user";
   const userAvatar = storeUser?.avatar_url;
 
-  // Se for admin, adiciona o link na seção de Conta
-  const navSections = navSectionsBase.map((sec) => {
-    if (sec.id === "conta" && userRole === "admin") {
-      return { ...sec, links: [...sec.links, adminLink] };
-    }
-    return sec;
-  });
+  // Se for admin, adiciona o link na seção de Conta (memoizado)
+  const navSections = useMemo(
+    () =>
+      navSectionsBase.map((sec) => {
+        if (sec.id === "conta" && userRole === "admin") {
+          return { ...sec, links: [...sec.links, adminLink] };
+        }
+        return sec;
+      }),
+    [userRole]
+  );
 
   const toggleSection = (id: string) => {
     setCollapsedSections((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
-  const bottomNavItems = userRole === "admin"
-    ? [...bottomNavItemsBase, { href: "/admin", label: "Admin", icon: "🛡️" }]
-    : bottomNavItemsBase;
+  const bottomNavItems = useMemo(
+    () =>
+      userRole === "admin"
+        ? [...bottomNavItemsBase, { href: "/admin", label: "Admin", icon: "🛡️" }]
+        : bottomNavItemsBase,
+    [userRole]
+  );
 
   const handleLogout = async () => {
     try {
@@ -274,7 +315,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             <Link
               key={link.href}
               href={link.href}
-              prefetch={false}
+              prefetch={ROTAS_SEM_PREFETCH.has(link.href) ? false : undefined}
               onClick={(e) => {
                 handleNavClick(e, isActive, () => {
                   if (isConfig) setCurrentTab("config");
@@ -569,7 +610,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
               <Link
                 key={item.href}
                 href={item.href}
-                prefetch={false}
+                prefetch={ROTAS_SEM_PREFETCH.has(item.href) ? false : undefined}
                 onClick={(e) => {
                   handleNavClick(e, isActive, () => {
                     if (isConfig) setCurrentTab("config");

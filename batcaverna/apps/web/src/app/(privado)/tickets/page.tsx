@@ -154,7 +154,7 @@ function ehMesmoDia(d1Iso: string, d2Iso: string): boolean {
 }
 
 export default function TicketsPage() {
-  const { user } = useAuthStore();
+  const user = useAuthStore((s) => s.user);
   const [visible, setVisible] = useState(false);
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [buscaTickets, setBuscaTickets] = useState("");

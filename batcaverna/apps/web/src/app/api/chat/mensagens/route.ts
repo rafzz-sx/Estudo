@@ -177,7 +177,7 @@ async function participaDaConversa(
   return { participa: false, outroId: null };
 }
 
-// GET /api/chat/mensagens?conversa_id=xyz — Lista mensagens de uma conversa
+// GET /api/chat/mensagens?conversa_id=xyz&limite=40&antes_de=ISO — Lista mensagens paginadas
 export async function GET(req: NextRequest) {
   try {
     const user = await getUserFromRequest(req);
@@ -189,6 +189,15 @@ export async function GET(req: NextRequest) {
     if (!conversaId) {
       return NextResponse.json({ success: false, error: 'conversa_id obrigatório' }, { status: 400 });
     }
+
+    const limiteParam = Number(searchParams.get('limite'));
+    const limite = Number.isFinite(limiteParam)
+      ? Math.min(60, Math.max(10, Math.round(limiteParam)))
+      : 40;
+
+    const antesDeRaw = searchParams.get('antes_de');
+    const antesDe =
+      antesDeRaw && !Number.isNaN(Date.parse(antesDeRaw)) ? antesDeRaw : null;
 
     const supabase = createServerSupabaseClient();
 
@@ -202,25 +211,48 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    // Marcar mensagens recebidas como lidas
-    await supabase
+    let query = supabase
       .from('mensagem_chat')
-      .update({ lida: true })
-      .eq('conversa_id', conversaId)
-      .neq('autor_id', user.id)
-      .eq('lida', false);
-
-    const { data: mensagens, error } = await supabase
-      .from('mensagem_chat')
-      .select('*, autor:users!autor_id (id, apelido, avatar_url)')
+      .select(
+        'id, conversa_id, autor_id, tipo, conteudo_texto, midia_url, duracao_segundos, enviado_em, lida, autor:users!autor_id (id, apelido, avatar_url)'
+      )
       .eq('conversa_id', conversaId)
       .order('enviado_em', { ascending: false })
-      .limit(50);
+      .limit(limite + 1);
 
+    if (antesDe) {
+      query = query.lt('enviado_em', antesDe);
+    }
+
+    const { data: rawMensagens, error } = await query;
     if (error) throw error;
 
-    // Inverte para exibir em ordem cronológica as 50 mensagens mais recentes
-    const ordenadas = (mensagens || []).reverse();
+    const lista = rawMensagens || [];
+    const temMais = lista.length > limite;
+    const pagina = temMais ? lista.slice(0, limite) : lista;
+
+    // Marca recebidas como lidas em segundo plano (sem bloquear a resposta) apenas quando há não lidas
+    const temNaoLidasRecebidas =
+      !antesDe && pagina.some((m: any) => !m.lida && m.autor_id !== user.id);
+    if (temNaoLidasRecebidas) {
+      after(async () => {
+        try {
+          await supabase
+            .from('mensagem_chat')
+            .update({ lida: true })
+            .eq('conversa_id', conversaId)
+            .neq('autor_id', user.id)
+            .eq('lida', false);
+        } catch (e) {
+          console.warn('Falha ao marcar mensagens como lidas:', e);
+        }
+      });
+    }
+
+    // Inverte para exibir em ordem cronológica
+    const ordenadas = [...pagina].reverse();
+    const proximoCursor =
+      temMais && ordenadas.length > 0 ? ordenadas[0].enviado_em : null;
 
     const formatadas = await Promise.all(
       ordenadas.map(async (m: any) => ({
@@ -232,7 +264,7 @@ export async function GET(req: NextRequest) {
         midia_url: m.midia_url,
         duracao_segundos: m.duracao_segundos,
         enviado_em: m.enviado_em,
-        lida: m.lida,
+        lida: m.autor_id !== user.id && !antesDe ? true : m.lida,
         remetente: {
           id: m.autor?.id,
           apelido: m.autor?.apelido || 'Soldado',
@@ -244,6 +276,11 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       success: true,
       data: formatadas,
+      paginacao: {
+        tem_mais: temMais,
+        proximo_cursor: proximoCursor,
+        limite,
+      },
     });
   } catch (error) {
     console.error('GET /api/chat/mensagens error:', error);

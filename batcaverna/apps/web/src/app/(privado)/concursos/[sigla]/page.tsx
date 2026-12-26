@@ -82,30 +82,35 @@ export default function ConcursoPage() {
   const [erro, setErro] = useState<string | null>(null);
 
   useEffect(() => {
+    const controller = new AbortController();
     const carregar = async () => {
       setCarregando(true);
       try {
         const [resConcurso, resFav] = await Promise.all([
-          fetchWithAuth(`/api/concursos/${sigla}`),
-          fetchWithAuth("/api/usuarios/me/concursos-favoritos"),
+          fetchWithAuth(`/api/concursos/${sigla}`, { signal: controller.signal }),
+          fetchWithAuth("/api/usuarios/me/concursos-favoritos", { signal: controller.signal }),
         ]);
         const json = await resConcurso.json();
+        if (controller.signal.aborted) return;
         if (json.success) setConcurso(json.data);
         else setErro(json.error ?? "Concurso não encontrado");
 
         if (resFav.ok) {
           const jsonFav = await resFav.json();
-          if (jsonFav?.success && Array.isArray(jsonFav.data) && jsonFav.data.length > 0) {
+          if (!controller.signal.aborted && jsonFav?.success && Array.isArray(jsonFav.data) && jsonFav.data.length > 0) {
             setIsAlvo(jsonFav.data[0]?.toUpperCase() === sigla.toUpperCase());
           }
         }
-      } catch {
-        setErro("Não consegui carregar este concurso.");
+      } catch (e: any) {
+        if (e?.name !== "AbortError" && !controller.signal.aborted) {
+          setErro("Não consegui carregar este concurso.");
+        }
       } finally {
-        setCarregando(false);
+        if (!controller.signal.aborted) setCarregando(false);
       }
     };
     if (sigla) carregar();
+    return () => controller.abort();
   }, [sigla]);
 
   const definirComoAlvo = async () => {
@@ -386,6 +391,16 @@ export default function ConcursoPage() {
             </div>
           </div>
 
+          {/* Aviso amigável quando o concurso ainda não tem provas oficiais cadastradas */}
+          {concurso.total_questoes < 5 && (
+            <div className="mt-5 rounded-2xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs leading-relaxed text-amber-200">
+              <strong className="font-bold text-amber-300">
+                🚧 Em breve — banco oficial do {concurso.sigla} em preparação:
+              </strong>{" "}
+              ainda não há provas oficiais completas cadastradas para este concurso. Enquanto preparamos o banco, você pode explorar a trilha teórica, o edital, os bizus e o TAF normalmente.
+            </div>
+          )}
+
           {/* Ação rápida em destaque */}
           <div className="mt-6 flex flex-wrap gap-3">
             <button
@@ -394,7 +409,7 @@ export default function ConcursoPage() {
               className="btn-primary px-6 py-3 text-sm disabled:opacity-40"
               title={
                 concurso.total_questoes < 5
-                  ? "Ainda não há questões suficientes cadastradas"
+                  ? "Em breve — ainda não há questões oficiais suficientes cadastradas"
                   : undefined
               }
             >
@@ -402,12 +417,21 @@ export default function ConcursoPage() {
                 ? "Montando seu simulado..."
                 : `⚡ Simulado rápido de ${concurso.sigla} (10 questões)`}
             </button>
-            <Link
-              href={`/questoes?concurso=${concurso.sigla}`}
-              className="btn-secondary px-6 py-3 text-sm no-underline"
-            >
-              Resolver questões avulsas
-            </Link>
+            {concurso.total_questoes >= 5 ? (
+              <Link
+                href={`/questoes?concurso=${concurso.sigla}`}
+                className="btn-secondary px-6 py-3 text-sm no-underline"
+              >
+                Resolver questões avulsas
+              </Link>
+            ) : (
+              <Link
+                href="/concursos"
+                className="btn-secondary px-6 py-3 text-sm no-underline"
+              >
+                Ver concursos com banco completo
+              </Link>
+            )}
           </div>
 
           {erro && (
@@ -439,10 +463,9 @@ export default function ConcursoPage() {
       {/* ═══════════ CARDS ═══════════ */}
       <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-3">
         {cards.map((card, i) => {
-          // Sem questões cadastradas, estes cards levam a telas vazias. Vira
-          // um bloco inerte que EXPLICA o motivo, em vez de um link que
-          // parece quebrado.
-          const bloqueado = !!card.precisaQuestoes && !concurso.total_questoes;
+          // Sem questões oficiais cadastradas (< 5), estes cards levam a telas vazias.
+          // Vira um bloco inerte que explica o motivo de forma amigável.
+          const bloqueado = !!card.precisaQuestoes && concurso.total_questoes < 5;
 
           const classe = `group relative flex min-h-[170px] flex-col justify-between overflow-hidden rounded-3xl border border-bat-border bg-bat-bg-card p-6 no-underline transition-all duration-300 ${
             bloqueado
@@ -483,8 +506,8 @@ export default function ConcursoPage() {
 
             <div className="relative z-10 mt-4 flex justify-end">
               {bloqueado ? (
-                <span className="text-xs font-medium text-bat-text-muted">
-                  Sem questões cadastradas ainda
+                <span className="text-xs font-medium text-amber-300/80">
+                  Em breve · banco oficial em construção
                 </span>
               ) : (
                 <span className="flex translate-x-[-6px] items-center gap-1 text-xs font-bold text-bat-gold-400 opacity-0 transition-all group-hover:translate-x-0 group-hover:opacity-100">

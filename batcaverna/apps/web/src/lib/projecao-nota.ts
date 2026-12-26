@@ -35,36 +35,44 @@ const K_SUAVIZACAO = 8;
 /** Abaixo disto a matéria é "pouco testada" e a tela avisa. */
 const AMOSTRA_MINIMA = 10;
 
+/** Mínimo de questões respondidas no concurso para liberar cálculo numérico de corte. */
+const MINIMO_BASE_PROJECAO = 15;
+
 export interface LacunaMateria {
   materia_id: string;
   materia: string;
   emoji: string | null;
   /** Fração da prova que esta matéria ocupa, de 0 a 100. */
   peso_percentual: number;
-  taxa_acerto: number;
+  /** Taxa suavizada (0–100) ou null quando a matéria nunca foi testada. */
+  taxa_acerto: number | null;
   respondidas: number;
   /** Pontos da prova que estão sendo perdidos aqui, de 0 a 100. */
   pontos_perdidos: number;
   amostra_fraca: boolean;
+  nao_testada?: boolean;
 }
 
 export interface Projecao {
-  /** Nota projetada, de 0 a 100. */
-  nota_projetada: number;
+  /** `false` quando ainda não há base mínima de questões respondidas. */
+  disponivel: boolean;
+  /** Quantidade mínima de questões para liberar a projeção. */
+  minimo_questoes: number;
+  /** Nota projetada, de 0 a 100 (null quando `disponivel === false`). */
+  nota_projetada: number | null;
   /** Alvo histórico do concurso, de 0 a 100. */
   referencia: number;
   ressalva_referencia: string;
-  /** Positivo = falta; zero ou negativo = já está na faixa. */
-  faltam: number;
+  /** Positivo = falta; zero = já está na faixa; null quando indisponível. */
+  faltam: number | null;
   atingiu: boolean;
   /** Onde os pontos estão sendo perdidos, do maior para o menor. */
   lacunas: LacunaMateria[];
   /** Quantas questões o aluno respondeu deste concurso. */
   base_respostas: number;
   /**
-   * `true` quando a base é pequena demais para a projeção significar algo.
-   * A tela mostra o número, mas avisa — e é melhor avisar do que esconder:
-   * ver a conta desde cedo é o que faz o aluno querer aumentá-la.
+   * `true` quando a base ainda é pequena (< 30 questões), pedindo cautela
+   * na leitura da projeção.
    */
   base_fraca: boolean;
   origem_pesos: FatiaMateria['origem'];
@@ -79,8 +87,12 @@ interface LinhaStats {
 /**
  * Projeta a nota do aluno neste concurso.
  *
- * Devolve `null` quando não dá para projetar honestamente: concurso sem
- * questões cadastradas, ou sem referência de corte conhecida.
+ * Devolve `null` quando o concurso ainda não tem estoque suficiente de
+ * questões cadastradas (< 5) ou não possui referência histórica de corte.
+ *
+ * Quando o aluno respondeu menos de `MINIMO_BASE_PROJECAO` (15) questões,
+ * devolve `disponivel: false` com `nota_projetada: null` — sem inventar
+ * projeção fictícia (como 50/100) para quem ainda não começou.
  */
 export async function projetarNota(
   supabase: SupabaseClient,
@@ -93,6 +105,9 @@ export async function projetarNota(
 
   const fatias = await distribuicaoDaProva(supabase, concursoId);
   if (fatias.length === 0) return null;
+
+  const estoqueTotal = fatias.reduce((a, f) => a + f.disponiveis, 0);
+  if (estoqueTotal < 5) return null;
 
   // ─── Desempenho por matéria, neste concurso ──────────────
   const { data: stats } = await supabase
@@ -114,16 +129,33 @@ export async function projetarNota(
     acertosGeral += acertos;
   }
 
-  // A média do próprio aluno é o palpite para o que ele ainda não testou —
-  // melhor que 0 (que o daria como reprovado sem ter tentado) e melhor que
-  // 50 fixo (que ignoraria quem ele é).
-  const mediaAluno = totalGeral > 0 ? acertosGeral / totalGeral : 0.5;
+  // Sem histórico mínimo real: não inventa nota de corte nem percentuais fictícios
+  if (totalGeral < MINIMO_BASE_PROJECAO) {
+    return {
+      disponivel: false,
+      minimo_questoes: MINIMO_BASE_PROJECAO,
+      nota_projetada: null,
+      referencia: referencia.percentual,
+      ressalva_referencia: referencia.nota,
+      faltam: null,
+      atingiu: false,
+      lacunas: [],
+      base_respostas: totalGeral,
+      base_fraca: true,
+      origem_pesos: fatias[0].origem,
+    };
+  }
+
+  // A média real do próprio aluno é usada na suavização bayesiana apenas após
+  // existir histórico mínimo confiável.
+  const mediaAluno = acertosGeral / totalGeral;
 
   const lacunas: LacunaMateria[] = [];
   let notaProjetada = 0;
 
   for (const f of fatias) {
     const d = porMateria.get(f.materia_id) ?? { total: 0, acertos: 0 };
+    const naoTestada = d.total === 0;
 
     // Suavizada: (acertos + K·média) / (respondidas + K)
     const taxa = (d.acertos + K_SUAVIZACAO * mediaAluno) / (d.total + K_SUAVIZACAO);
@@ -135,10 +167,11 @@ export async function projetarNota(
       materia: f.nome,
       emoji: f.emoji,
       peso_percentual: Number((f.peso * 100).toFixed(1)),
-      taxa_acerto: Number((taxa * 100).toFixed(1)),
+      taxa_acerto: naoTestada ? null : Number((taxa * 100).toFixed(1)),
       respondidas: d.total,
       pontos_perdidos: Number((f.peso * (1 - taxa) * 100).toFixed(1)),
       amostra_fraca: d.total < AMOSTRA_MINIMA,
+      nao_testada: naoTestada,
     });
   }
 
@@ -146,6 +179,8 @@ export async function projetarNota(
   const faltam = Number((referencia.percentual - nota).toFixed(1));
 
   return {
+    disponivel: true,
+    minimo_questoes: MINIMO_BASE_PROJECAO,
     nota_projetada: nota,
     referencia: referencia.percentual,
     ressalva_referencia: referencia.nota,

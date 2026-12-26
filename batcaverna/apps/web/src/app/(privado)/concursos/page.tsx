@@ -42,18 +42,25 @@ export default function ConcursosPage() {
   const [carregando, setCarregando] = useState(true);
 
   useEffect(() => {
+    const controller = new AbortController();
     Promise.all([
-      fetchWithAuth("/api/concursos").then((r) => r.json()),
-      fetchWithAuth("/api/usuarios/me/concursos-favoritos").then((r) => (r.ok ? r.json() : null)),
+      fetchWithAuth("/api/concursos", { signal: controller.signal }).then((r) => r.json()),
+      fetchWithAuth("/api/usuarios/me/concursos-favoritos", { signal: controller.signal }).then((r) =>
+        r.ok ? r.json() : null
+      ),
     ])
       .then(([jConcursos, jFavoritos]) => {
+        if (controller.signal.aborted) return;
         if (jConcursos?.success) setConcursos(jConcursos.data);
         if (jFavoritos?.success && Array.isArray(jFavoritos.data) && jFavoritos.data.length > 0) {
           setAlvoAtual(jFavoritos.data[0]);
         }
       })
       .catch(() => undefined)
-      .finally(() => setCarregando(false));
+      .finally(() => {
+        if (!controller.signal.aborted) setCarregando(false);
+      });
+    return () => controller.abort();
   }, []);
 
   const definirComoAlvo = async (e: React.MouseEvent, sigla: string) => {
@@ -102,7 +109,7 @@ export default function ConcursosPage() {
               {" "}
               São{" "}
               <strong className="text-bat-gold-400">
-                {totalQuestoes >= 2000 ? "+2 mil" : totalQuestoes.toLocaleString("pt-BR")} questões oficiais
+                {totalQuestoes.toLocaleString("pt-BR")} questões oficiais
               </strong>{" "}
               catalogadas.
             </>
@@ -252,9 +259,9 @@ export default function ConcursosPage() {
 
                   <div className="mt-4 flex items-center justify-between border-t border-white/10 pt-3">
                     <p className="truncate text-xs text-bat-text-muted">
-                      {c.total_questoes > 0
+                      {c.total_questoes >= 5
                         ? `${c.total_questoes.toLocaleString("pt-BR")} questões oficiais`
-                        : c.frase_curta_card ?? "Conteúdo em construção"}
+                        : "🚧 Em breve · banco oficial em construção"}
                     </p>
                     <span className="text-bat-gold-400 transition-transform duration-300 group-hover:translate-x-1">
                       →

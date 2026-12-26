@@ -8,7 +8,7 @@
  * 2. Registramos as novidades técnicas no `ADMIN_CHANGELOG_HISTORY`.
  * 3. NUNCA vazamos informações administrativas no `changelog.ts` público dos alunos.
  */
-export const CURRENT_ADMIN_VERSION = '2.5.1';
+export const CURRENT_ADMIN_VERSION = '2.5.2';
 
 export interface AdminAlteracao {
   modulo: string;
@@ -24,6 +24,20 @@ export interface AdminReleaseItem {
 }
 
 export const ADMIN_CHANGELOG_HISTORY: AdminReleaseItem[] = [
+  {
+    versao: '2.5.2',
+    dataLancamento: '2026-12-26T11:25:00-03:00',
+    titulo: 'Layout Mobile do Diário Tático de Atualizações do Admin',
+    resumo:
+      'Correção completa de responsividade no modal de versões/changelog do Painel Admin para telas de celular (360px a 430px), eliminando overflow horizontal e melhorando a rolagem interna.',
+    alteracoes: [
+      {
+        modulo: 'Interface Mobile (Changelog Admin)',
+        descricao:
+          'Cabeçalho e rodapé fixos no modal com scroll interno isolado, empilhamento responsivo dos badges de módulo acima da descrição em telas estreitas e fechamento ao tocar fora do modal.',
+      },
+    ],
+  },
   {
     versao: '2.5.1',
     dataLancamento: '2026-12-25T21:20:00-03:00',

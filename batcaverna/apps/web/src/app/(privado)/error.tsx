@@ -4,6 +4,18 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { useAuthStore } from "@/stores/auth-store";
 
+const CHUNK_RELOAD_KEY = "batcaverna_chunk_reload_ts";
+
+function ehErroDeChunk(err: Error | null | undefined): boolean {
+  const msg = `${err?.name ?? ""} ${err?.message ?? ""}`.toLowerCase();
+  return (
+    msg.includes("chunkloaderror") ||
+    msg.includes("loading chunk") ||
+    msg.includes("failed to fetch dynamically imported module") ||
+    msg.includes("importing a module script failed")
+  );
+}
+
 export default function PrivadoErrorBoundary({
   error,
   reset,
@@ -16,12 +28,25 @@ export default function PrivadoErrorBoundary({
   const [, startTransition] = useTransition();
   const isMountedRef = useRef(true);
   const jaTentouAutoReset = useRef(false);
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     isMountedRef.current = true;
     console.warn("[BatCaverna] Transição de rota interceptada pelo ErrorBoundary:", error?.message);
 
-    // Se o erro foi estritamente cancelamento de transição/navegação (AbortError),
+    // 1. Falha de chunk pós-deploy: tenta reload automático 1 única vez a cada 30s
+    if (ehErroDeChunk(error) && typeof window !== "undefined") {
+      try {
+        const ultimo = Number(sessionStorage.getItem(CHUNK_RELOAD_KEY) || "0");
+        if (Date.now() - ultimo > 30_000) {
+          sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now()));
+          window.location.reload();
+          return;
+        }
+      } catch {}
+    }
+
+    // 2. Se o erro foi estritamente cancelamento de transição/navegação (AbortError),
     // tenta recuperação suave uma única vez.
     const isAbort =
       error?.name === "AbortError" ||
@@ -62,6 +87,7 @@ export default function PrivadoErrorBoundary({
 
     return () => {
       isMountedRef.current = false;
+      if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
     };
   }, [error, reset]);
 
@@ -76,10 +102,12 @@ export default function PrivadoErrorBoundary({
       });
     } catch {}
 
-    // Garantia absoluta de recarregar a tela em 150ms mesmo se o Next.js falhar em recuperar a rota cancelada
-    setTimeout(() => {
-      window.location.reload();
-    }, 150);
+    // Só recarrega a janela inteira se o reset não conseguiu desmontar o ErrorBoundary em 450ms
+    retryTimerRef.current = setTimeout(() => {
+      if (isMountedRef.current) {
+        window.location.reload();
+      }
+    }, 450);
   };
 
   return (

@@ -38,6 +38,7 @@ interface StudySessionState {
  * que a interface precise observar.
  */
 let ultimaDuracaoEnviada = -1;
+let ultimoPauseHeartbeatTs = 0;
 
 export function detectarDispositivo(): 'app' | 'web' {
   if (typeof window === 'undefined') return 'web';
@@ -316,15 +317,25 @@ export const useStudySessionStore = create<StudySessionState>()((set, get) => ({
   },
 
   pauseSession: (manual = true) => {
+    const atual = get();
+    if (atual.isPaused && (!manual || atual.isManuallyPaused)) return;
     set((state) => ({
       isPaused: true,
       isManuallyPaused: manual ? true : state.isManuallyPaused,
     }));
-    // Pausa é fronteira: vale sincronizar mesmo que o valor não tenha mudado.
-    get().sendHeartbeat({ forcar: true });
+    // Pausa é fronteira: sincroniza com trava mínima de 2s contra rajadas.
+    const agora = Date.now();
+    if (agora - ultimoPauseHeartbeatTs >= 2000) {
+      ultimoPauseHeartbeatTs = agora;
+      get().sendHeartbeat({ forcar: true });
+    }
   },
 
-  resumeSession: () => set({ isPaused: false, isManuallyPaused: false }),
+  resumeSession: () => {
+    const atual = get();
+    if (!atual.isPaused && !atual.isManuallyPaused) return;
+    set({ isPaused: false, isManuallyPaused: false });
+  },
 
   stopSession: async () => {
     // Grava o tempo restante antes de fechar. Reusa o próprio heartbeat em vez

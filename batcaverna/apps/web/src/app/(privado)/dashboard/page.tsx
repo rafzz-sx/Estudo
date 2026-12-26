@@ -59,6 +59,8 @@ interface Painel {
     emoji: string | null;
     cor_tema: string | null;
   } | null;
+  total_questoes_concurso?: number;
+  simulados_concluidos?: number;
   plano: { id: string; nome: string; data_prova: string } | null;
   dias_para_prova: number | null;
   revisoes_hoje: number;
@@ -71,7 +73,7 @@ interface Painel {
     dominados: number;
     respondidas: number;
     acertos: number;
-    taxa: number;
+    taxa: number | null;
   };
   evolucao?: PontoEvolucao[];
   projecao?: ProjecaoDados | null;
@@ -123,18 +125,20 @@ export default function DashboardPage() {
   const [modalAlvoAberto, setModalAlvoAberto] = useState(false);
   const [trocandoAlvo, setTrocandoAlvo] = useState(false);
 
-  const carregar = useCallback(async () => {
+  const carregar = useCallback(async (signal?: AbortSignal) => {
     setCarregando(true);
     setErro(null);
     try {
-      const res = await fetchWithAuth("/api/estudo/painel");
+      const res = await fetchWithAuth("/api/estudo/painel", { signal });
       const json = await res.json();
+      if (signal?.aborted) return;
       if (!json.success) throw new Error(json.error);
       setPainel(json.data);
-    } catch {
+    } catch (e: any) {
+      if (e?.name === "AbortError" || signal?.aborted) return;
       setErro("Não consegui montar seu plano agora. Recarregue a página.");
     } finally {
-      setCarregando(false);
+      if (!signal?.aborted) setCarregando(false);
     }
   }, []);
 
@@ -158,7 +162,9 @@ export default function DashboardPage() {
   };
 
   useEffect(() => {
-    carregar();
+    const controller = new AbortController();
+    carregar(controller.signal);
+    return () => controller.abort();
   }, [carregar]);
 
   // Dados do usuário
@@ -190,7 +196,7 @@ export default function DashboardPage() {
     return (
       <div className="rounded-2xl border border-bat-error/30 bg-bat-error/10 px-5 py-6 text-center">
         <p className="text-sm text-bat-error">{erro ?? "Painel indisponível."}</p>
-        <button onClick={carregar} className="btn-secondary mt-4 px-5 py-2 text-xs">
+        <button onClick={() => carregar()} className="btn-secondary mt-4 px-5 py-2 text-xs">
           Tentar de novo
         </button>
       </div>
@@ -319,7 +325,9 @@ export default function DashboardPage() {
               {formatarTempoLegivel(tempoEstudoHoje)}
             </p>
             <p className="text-[11px] text-bat-text-muted mt-0.5">
-              {formatarTempoLegivel(tempoEstudoTotal)} acumulados
+              {tempoEstudoTotal > 0
+                ? `${formatarTempoLegivel(tempoEstudoTotal)} acumulados`
+                : "Inicie uma trilha ou treino"}
             </p>
           </div>
         </div>
@@ -332,10 +340,12 @@ export default function DashboardPage() {
           </div>
           <div>
             <p className="heading text-2xl font-extrabold text-bat-text">
-              {taxaAcerto}%
+              {questoesRespondidas > 0 ? `${taxaAcerto}%` : "—"}
             </p>
             <p className="text-[11px] text-bat-text-muted mt-0.5">
-              {questoesRespondidas} questões resolvidas
+              {questoesRespondidas > 0
+                ? `${questoesRespondidas} ${questoesRespondidas === 1 ? "questão resolvida" : "questões resolvidas"}`
+                : "Sem dados ainda — resolva a 1ª questão"}
             </p>
           </div>
         </div>
@@ -361,21 +371,27 @@ export default function DashboardPage() {
                 <span>{concurso.sigla}</span>
                 <span className="text-sm font-normal text-bat-text-secondary">· {concurso.nome}</span>
               </h2>
-              {radar && radar.respondidas > 0 ? (
+              {painel.total_questoes_concurso !== undefined && painel.total_questoes_concurso < 5 ? (
+                <p className="text-xs text-amber-300/90 pt-1">
+                  🚧 Banco oficial de questões em preparação para {concurso.sigla}. Use a trilha e os bizus ou troque seu alvo.
+                </p>
+              ) : radar && radar.respondidas > 0 ? (
                 <div className="flex flex-wrap gap-x-5 gap-y-1 pt-1 text-xs text-bat-text-secondary">
                   <span>
                     <strong className="text-bat-text">{radar.respondidas}</strong> questões resolvidas
                   </span>
-                  <span>
-                    <strong className="text-bat-gold-400">{radar.taxa}%</strong> de acerto
-                  </span>
+                  {radar.taxa !== null && (
+                    <span>
+                      <strong className="text-bat-gold-400">{radar.taxa}%</strong> de acerto
+                    </span>
+                  )}
                   <span>
                     <strong className="text-bat-success">{radar.dominados}</strong> de {radar.total_assuntos} assuntos dominados
                   </span>
                 </div>
               ) : (
                 <p className="text-xs text-bat-text-muted pt-1">
-                  Trilha pronta para você conquistar sua farda ou vaga universitária.
+                  Nenhuma questão resolvida neste concurso ainda — comece agora para liberar seu diagnóstico real e sua projeção de corte.
                 </p>
               )}
             </div>

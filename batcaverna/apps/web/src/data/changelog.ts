@@ -4,7 +4,7 @@ import type { ReleaseItem } from '@batcaverna/types';
  * VERSÃO ATUAL DA PLATAFORMA BATCAVERNA
  * Esta é a ÚNICA constante de referência da versão do aplicativo web.
  */
-export const CURRENT_APP_VERSION = '3.10.0';
+export const CURRENT_APP_VERSION = '3.10.1';
 
 /**
  * HISTÓRICO CANÔNICO DE ATUALIZAÇÕES DA BATCAVERNA
@@ -17,6 +17,50 @@ export const CURRENT_APP_VERSION = '3.10.0';
  * - 'pequena': Muda o 3º número da direita (v3.5.X) -> 🛠️ Pequena Atualização (Ajustes, design, correções)
  */
 export const CHANGELOG_HISTORY: ReleaseItem[] = [
+  {
+    versao: '3.10.1',
+    dataLancamento: '2026-12-26T11:25:00-03:00',
+    titulo: 'Navegação Ultra-Estável, Dashboard Realista & Chat Otimizado',
+    resumo:
+      'Correção definitiva do erro ao trocar de página após estudar, projeção de nota de corte e conselhos 100% baseados em dados reais (com estados vazios honestos para quem está começando), avisos amigáveis para concursos em preparação e otimização completa do Chat com paginação e digitação fluida.',
+    destaque: false,
+    impacto: 'patch',
+    classificacao: 'pequena',
+    alteracoes: [
+      {
+        id: 'fix-navegacao-sessao-estudo',
+        tipo: 'correcao',
+        titulo: 'Correção do Erro ao Trocar de Página & Ganho de Velocidade',
+        descricao:
+          'Eliminamos o conflito no rastreador de sessão de estudo que causava lentidão e exibia a tela "Tentar Novamente" ao sair de Questões/Simulados/Trilhas para o Dashboard ou Chat, além de adicionar cancelamento automático de requisições pendentes e recuperação inteligente pós-deploy.',
+        tag: 'Estabilidade & Performance',
+      },
+      {
+        id: 'dashboard-nota-corte-realista',
+        tipo: 'melhoria',
+        titulo: 'Dashboard e Projeção de Nota de Corte Mais Realistas',
+        descricao:
+          'Quem ainda não resolveu suas primeiras 15 questões em um concurso agora vê um estado inicial transparente com barra de progresso em vez de estimativas fictícias, além de conselhos alinhados ao histórico real de questões, simulados e revisões.',
+        tag: 'Dashboard & Diagnóstico',
+      },
+      {
+        id: 'chat-paginacao-performance',
+        tipo: 'melhoria',
+        titulo: 'Chat Mais Rápido com Paginação e Reenvio em Falha',
+        descricao:
+          'Isolamos o campo de digitação da lista de mensagens (zero travamentos ao digitar no celular), adicionamos carregamento de mensagens anteriores com preservação do scroll, trava contra envio duplicado e botão para reenviar em caso de queda de conexão.',
+        tag: 'Chat & Squad',
+      },
+      {
+        id: 'concursos-em-construcao-limpeza',
+        tipo: 'correcao',
+        titulo: 'Avisos Amigáveis para Concursos em Preparação & Limpeza Interna',
+        descricao:
+          'Concursos cujo banco oficial de questões ainda está em construção exibem aviso claro de "Em breve" sem telas quebradas, e removemos bibliotecas e arquivos não utilizados para deixar a plataforma mais leve.',
+        tag: 'Concursos & Otimização',
+      },
+    ],
+  },
   {
     versao: '3.10.0',
     dataLancamento: '2026-12-25T21:20:00-03:00',

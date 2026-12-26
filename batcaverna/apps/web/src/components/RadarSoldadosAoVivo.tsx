@@ -33,43 +33,51 @@ export function RadarSoldadosAoVivo() {
   const boosterSegundosRestantes = useStudySessionStore((s) => s.boosterSegundosRestantes);
   const boosterExpirado = useStudySessionStore((s) => s.boosterExpirado);
 
-  const carregarRadar = useCallback(async () => {
+  const carregarRadar = useCallback(async (signal?: AbortSignal) => {
     try {
-      const res = await fetchWithAuth("/api/estudo/amigos-estudando");
-      if (res.ok) {
+      const res = await fetchWithAuth("/api/estudo/amigos-estudando", { signal });
+      if (res.ok && !signal?.aborted) {
         const json = await res.json();
-        if (json.success && json.data) {
+        if (!signal?.aborted && json.success && json.data) {
           setRadar(json.data);
         }
       }
-    } catch (e) {
-      // Silencioso em caso de offline
+    } catch {
+      // Silencioso em caso de offline ou aborto na troca de rota
     } finally {
-      setCarregando(false);
+      if (!signal?.aborted) setCarregando(false);
     }
   }, []);
 
   useEffect(() => {
-    carregarRadar();
+    let controller: AbortController | null = null;
+    const disparar = () => {
+      controller?.abort();
+      controller = new AbortController();
+      carregarRadar(controller.signal);
+    };
+
+    disparar();
 
     // Atualiza a cada 30s apenas com a aba visível
     const interval = setInterval(() => {
       if (document.visibilityState === "visible") {
-        carregarRadar();
+        disparar();
       }
     }, 30000);
 
     const aoVoltarAba = () => {
       if (document.visibilityState === "visible") {
-        carregarRadar();
+        disparar();
       }
     };
     document.addEventListener("visibilitychange", aoVoltarAba);
 
-    const aoAtivarSincronia = () => carregarRadar();
+    const aoAtivarSincronia = () => disparar();
     window.addEventListener("batcaverna_sincronia_ativada", aoAtivarSincronia);
 
     return () => {
+      controller?.abort();
       clearInterval(interval);
       document.removeEventListener("visibilitychange", aoVoltarAba);
       window.removeEventListener("batcaverna_sincronia_ativada", aoAtivarSincronia);

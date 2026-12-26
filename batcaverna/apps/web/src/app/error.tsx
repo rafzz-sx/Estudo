@@ -4,6 +4,18 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { useAuthStore } from "@/stores/auth-store";
 
+const CHUNK_RELOAD_KEY = "batcaverna_chunk_reload_ts";
+
+function ehErroDeChunk(err: Error | null | undefined): boolean {
+  const msg = `${err?.name ?? ""} ${err?.message ?? ""}`.toLowerCase();
+  return (
+    msg.includes("chunkloaderror") ||
+    msg.includes("loading chunk") ||
+    msg.includes("failed to fetch dynamically imported module") ||
+    msg.includes("importing a module script failed")
+  );
+}
+
 export default function RootErrorBoundary({
   error,
   reset,
@@ -15,10 +27,22 @@ export default function RootErrorBoundary({
   const [tentando, setTentando] = useState(false);
   const [, startTransition] = useTransition();
   const isMountedRef = useRef(true);
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     isMountedRef.current = true;
     console.warn("[BatCaverna] Erro interceptado na raiz da aplicação:", error?.message);
+
+    if (ehErroDeChunk(error) && typeof window !== "undefined") {
+      try {
+        const ultimo = Number(sessionStorage.getItem(CHUNK_RELOAD_KEY) || "0");
+        if (Date.now() - ultimo > 30_000) {
+          sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now()));
+          window.location.reload();
+          return;
+        }
+      } catch {}
+    }
 
     const isAbort =
       error?.name === "AbortError" ||
@@ -56,6 +80,7 @@ export default function RootErrorBoundary({
 
     return () => {
       isMountedRef.current = false;
+      if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
     };
   }, [error, reset]);
 
@@ -70,10 +95,11 @@ export default function RootErrorBoundary({
       });
     } catch {}
 
-    // Garantia absoluta de recarregar a tela em 150ms mesmo se o Next.js falhar em recuperar a rota cancelada
-    setTimeout(() => {
-      window.location.reload();
-    }, 150);
+    retryTimerRef.current = setTimeout(() => {
+      if (isMountedRef.current) {
+        window.location.reload();
+      }
+    }, 450);
   };
 
   return (

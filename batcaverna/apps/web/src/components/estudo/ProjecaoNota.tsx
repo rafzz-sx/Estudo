@@ -19,17 +19,20 @@ interface Lacuna {
   materia: string;
   emoji: string | null;
   peso_percentual: number;
-  taxa_acerto: number;
+  taxa_acerto: number | null;
   respondidas: number;
   pontos_perdidos: number;
   amostra_fraca: boolean;
+  nao_testada?: boolean;
 }
 
 export interface ProjecaoDados {
-  nota_projetada: number;
+  disponivel: boolean;
+  minimo_questoes: number;
+  nota_projetada: number | null;
   referencia: number;
   ressalva_referencia: string;
-  faltam: number;
+  faltam: number | null;
   atingiu: boolean;
   lacunas: Lacuna[];
   base_respostas: number;
@@ -44,7 +47,79 @@ export function ProjecaoNota({
   dados: ProjecaoDados;
   sigla: string;
 }) {
-  const { nota_projetada, referencia, faltam, atingiu, lacunas } = dados;
+  const { referencia, base_respostas } = dados;
+  const minimo = dados.minimo_questoes || 15;
+
+  // ═══ EMPTY STATE HONESTO: sem base mínima real de questões ═══
+  if (!dados.disponivel || dados.nota_projetada === null || dados.faltam === null) {
+    const progresso = Math.min(100, Math.round((base_respostas / minimo) * 100));
+    const faltamQuestoes = Math.max(1, minimo - base_respostas);
+
+    return (
+      <section className="rounded-2xl border border-bat-border bg-bat-bg-card p-5">
+        <header className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="heading text-base font-bold text-bat-text">
+            🎯 Projeção de nota de corte — {sigla}
+          </h2>
+          <span className="rounded-full border border-bat-border bg-bat-bg-secondary px-2.5 py-0.5 text-[11px] font-medium text-bat-text-muted">
+            Sem dados suficientes ainda
+          </span>
+        </header>
+
+        <div className="rounded-xl border border-bat-border/70 bg-bat-bg-secondary/40 p-4">
+          <p className="text-sm font-semibold text-bat-text">
+            {base_respostas === 0
+              ? `Resolva suas primeiras ${minimo} questões ou um simulado do ${sigla}`
+              : `Faltam apenas ${faltamQuestoes} ${faltamQuestoes === 1 ? "questão" : "questões"} para liberar sua projeção`}
+          </p>
+          <p className="mt-1 text-xs leading-relaxed text-bat-text-secondary">
+            {base_respostas === 0
+              ? "Não calculamos nota de corte estimada antes de você resolver questões reais. Assim que você completar a base inicial, cruzaremos seu acerto real com o peso de cada matéria na prova."
+              : `Você já resolveu ${base_respostas} de ${minimo} questões no ${sigla}. Complete a amostra inicial para ver sua nota projetada realista e onde recuperar pontos mais rápido.`}
+          </p>
+
+          {/* Barra de progresso da amostra mínima */}
+          <div className="mt-3">
+            <div className="mb-1 flex items-center justify-between text-[11px] text-bat-text-muted">
+              <span>Base para diagnóstico realista</span>
+              <span className="font-mono font-bold text-bat-gold-400">
+                {base_respostas}/{minimo} questões
+              </span>
+            </div>
+            <div className="h-2 w-full overflow-hidden rounded-full bg-bat-bg-primary">
+              <div
+                className="h-full rounded-full bg-bat-gold-400 transition-all duration-500"
+                style={{ width: `${progresso}%` }}
+              />
+            </div>
+          </div>
+
+          <div className="mt-4 flex flex-wrap items-center gap-2.5">
+            <Link
+              href={`/questoes?concurso=${encodeURIComponent(sigla)}`}
+              className="btn-primary inline-block px-4 py-2 text-xs font-bold no-underline"
+            >
+              Resolver questões do {sigla} →
+            </Link>
+            <Link
+              href={`/simulado?tipo=sprint&concurso=${encodeURIComponent(sigla)}&auto=1`}
+              className="btn-secondary inline-block px-4 py-2 text-xs font-semibold no-underline"
+            >
+              ⚡ Fazer Sprint Tático (5q)
+            </Link>
+          </div>
+        </div>
+
+        <p className="mt-3 border-t border-bat-border pt-3 text-[11px] leading-relaxed text-bat-text-muted">
+          Referência histórica do {sigla}:{" "}
+          <strong className="text-bat-text-secondary">{referencia}%</strong> (
+          {dados.ressalva_referencia}). O corte varia a cada edital.
+        </p>
+      </section>
+    );
+  }
+
+  const { nota_projetada, faltam, atingiu, lacunas } = dados;
 
   // A régua vai de 0 a 100, mas só o trecho útil é desenhado: comprimir a
   // faixa inteira num card estreito esconde justamente a diferença que
@@ -155,13 +230,19 @@ export function ProjecaoNota({
                     {l.materia}
                   </p>
                   <p className="text-xs text-bat-text-muted">
-                    {l.peso_percentual}% da prova · você acerta{" "}
-                    {l.taxa_acerto.toFixed(0)}%
-                    {l.amostra_fraca && (
-                      <span className="text-bat-text-muted">
-                        {" "}
-                        · amostra pequena
-                      </span>
+                    {l.peso_percentual}% da prova ·{" "}
+                    {l.nao_testada || l.taxa_acerto === null ? (
+                      <span>ainda não testada (estimada pela sua média)</span>
+                    ) : (
+                      <>
+                        você acerta {l.taxa_acerto.toFixed(0)}% ({l.respondidas}q)
+                        {l.amostra_fraca && (
+                          <span className="text-bat-text-muted">
+                            {" "}
+                            · amostra pequena
+                          </span>
+                        )}
+                      </>
                     )}
                   </p>
                 </div>
@@ -194,7 +275,7 @@ export function ProjecaoNota({
         {dados.base_fraca && (
           <p className="text-bat-gold-400/90">
             ⚠️ Base ainda pequena ({dados.base_respostas} questões). A projeção
-            vai ficar mais confiável conforme você resolve mais.
+            fica mais precisa acima de 30 questões resolvidas neste concurso.
           </p>
         )}
         <p>

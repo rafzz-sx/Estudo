@@ -116,33 +116,40 @@ export function StudySessionTracker() {
     };
   }, [emRota, estudoAtivo]);
 
-  // ─── Pausar/despausar por ociosidade ────────────────────────
-  useEffect(() => {
-    if (!userId) return;
-    if (ocioso && isActive && !isPaused) {
-      pauseSession(false); // pausa automática por idle
-    } else if (!ocioso && isActive && isPaused && !isManuallyPaused) {
-      resumeSession();
-    }
-  }, [ocioso, isActive, isPaused, isManuallyPaused, userId, pauseSession, resumeSession]);
-
-  // 1. Iniciar ou Retomar sessão SOMENTE quando o aluno estiver
-  //    numa rota de estudo E com atividade real confirmada.
+  // ─── Máquina de estados única da sessão de estudo ───────────
+  // Unificada em UM único efeito para impedir conflito entre o estado de
+  // rota (`emRota`) e o estado de ociosidade (`ocioso`). Antes havia dois
+  // useEffects separados: ao sair de uma tela de estudo para /dashboard ou
+  // /chat, o efeito de rota pausava a sessão e o efeito de ociosidade via
+  // `!ocioso && isPaused && !isManuallyPaused` e retomava imediatamente,
+  // gerando loop infinito (React Error #185) + rajada de heartbeats HTTP.
   useEffect(() => {
     if (!userId) return;
 
-    if (emRota && estudoAtivo && !ocioso) {
+    const deveEstarRodando = emRota && estudoAtivo && !ocioso;
+
+    if (deveEstarRodando) {
       if (!isActive && !isPaused && !isManuallyPaused) {
         initSession();
       } else if (isActive && isPaused && !isManuallyPaused) {
-        // Só despausa automaticamente se não tiver sido pausado manualmente pelo aluno!
         resumeSession();
       }
-    } else if (!emRota && isActive && !isPaused) {
-      // Saiu da trilha para dashboard, chat, ranking, perfil: pausa automaticamente para evitar fraudes!
+    } else if (isActive && !isPaused) {
+      // Saiu da rota de estudo ou ficou ocioso > 2 min: pausa automaticamente
       pauseSession(false);
     }
-  }, [userId, emRota, estudoAtivo, ocioso, isActive, isPaused, isManuallyPaused, initSession, resumeSession, pauseSession]);
+  }, [
+    userId,
+    emRota,
+    estudoAtivo,
+    ocioso,
+    isActive,
+    isPaused,
+    isManuallyPaused,
+    initSession,
+    resumeSession,
+    pauseSession,
+  ]);
 
   // 2. Cronômetro de 1 segundo: SÓ avança se estiver na trilha, ativo e com aba visível
   useEffect(() => {
@@ -187,19 +194,17 @@ export function StudySessionTracker() {
 export function StudySessionBadge({ variant = "compact" }: { variant?: "compact" | "full" }) {
   const pathname = usePathname();
   const emRota = isRotaDeEstudo(pathname);
-  const {
-    isActive,
-    isPaused,
-    duracaoSegundos,
-    xpGanhoNaSessao,
-    multiplicador,
-    sincroniaEsquadrao,
-    amigosSincronia,
-    boosterSegundosRestantes,
-    boosterExpirado,
-    pauseSession,
-    resumeSession,
-  } = useStudySessionStore();
+  const isActive = useStudySessionStore((s) => s.isActive);
+  const isPaused = useStudySessionStore((s) => s.isPaused);
+  const duracaoSegundos = useStudySessionStore((s) => s.duracaoSegundos);
+  const xpGanhoNaSessao = useStudySessionStore((s) => s.xpGanhoNaSessao);
+  const multiplicador = useStudySessionStore((s) => s.multiplicador);
+  const sincroniaEsquadrao = useStudySessionStore((s) => s.sincroniaEsquadrao);
+  const amigosSincronia = useStudySessionStore((s) => s.amigosSincronia);
+  const boosterSegundosRestantes = useStudySessionStore((s) => s.boosterSegundosRestantes);
+  const boosterExpirado = useStudySessionStore((s) => s.boosterExpirado);
+  const pauseSession = useStudySessionStore((s) => s.pauseSession);
+  const resumeSession = useStudySessionStore((s) => s.resumeSession);
 
   const [isOpen, setIsOpen] = useState(false);
 

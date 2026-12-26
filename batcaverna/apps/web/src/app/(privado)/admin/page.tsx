@@ -211,7 +211,7 @@ interface ResumoFeedback {
 }
 
 export default function AdminPage() {
-  const { user } = useAuthStore();
+  const user = useAuthStore((s) => s.user);
   const [aba, setAba] = useState<AbaAdmin>("visao_geral");
   const [categoriaDesktop, setCategoriaDesktop] = useState<"todas" | "monitoramento" | "soldados" | "seguranca" | "conteudo">("todas");
   const [menuMobileAberto, setMenuMobileAberto] = useState(false);
@@ -3390,77 +3390,94 @@ export default function AdminPage() {
 
       {/* ═══ MODAL: DIÁRIO TÁTICO DE ATUALIZAÇÕES DO ADMIN ═══ */}
       {modalAdminNovidadesAberto && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in">
-          <div className="bg-bat-bg-card border border-bat-gold-400/40 rounded-3xl max-w-2xl w-full p-6 sm:p-8 space-y-6 shadow-2xl relative max-h-[90vh] overflow-y-auto">
-            {/* Cabeçalho do Modal */}
-            <div className="flex items-start justify-between gap-4 border-b border-bat-border pb-4">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2 flex-wrap">
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-2 sm:p-4 bg-black/80 backdrop-blur-md animate-fade-in"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setModalAdminNovidadesAberto(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Diário Tático de Atualizações do Admin"
+            className="bg-bat-bg-card border border-bat-gold-400/40 rounded-2xl sm:rounded-3xl max-w-2xl w-full max-h-[88dvh] flex flex-col shadow-2xl relative overflow-hidden"
+          >
+            {/* Cabeçalho Fixo do Modal */}
+            <div className="shrink-0 flex items-start justify-between gap-3 border-b border-bat-border p-4 sm:p-6 bg-bat-bg-card">
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <div className="flex items-center gap-1.5 flex-wrap">
                   <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-bat-gold-400/20 text-bat-gold-400 border border-bat-gold-400/40 font-mono">
                     PAINEL ADMIN v{CURRENT_ADMIN_VERSION}
                   </span>
                   <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-bat-bg-secondary text-bat-text-muted border border-bat-border">
-                    CONFIDENCIAL DO ALTO COMANDO
+                    CONFIDENCIAL
                   </span>
                 </div>
-                <h2 className="heading text-xl sm:text-2xl text-bat-text">
+                <h2 className="heading text-lg sm:text-2xl text-bat-text leading-tight break-words">
                   Diário Tático de Atualizações do Admin
                 </h2>
-                <p className="text-xs text-bat-text-secondary leading-relaxed">
-                  Histórico isolado de evolução interna da moderação, suporte, auditoria e infraestrutura da BatCaverna. Estas informações não são visíveis aos alunos.
+                <p className="text-[11px] sm:text-xs text-bat-text-secondary leading-relaxed">
+                  Histórico isolado da moderação, suporte, auditoria e infraestrutura. Não visível aos alunos.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setModalAdminNovidadesAberto(false)}
+                aria-label="Fechar diário tático"
                 className="w-8 h-8 rounded-full bg-bat-bg-primary hover:bg-bat-bg-secondary border border-bat-border flex items-center justify-center text-bat-text-muted hover:text-bat-text transition-colors cursor-pointer shrink-0"
               >
                 ✕
               </button>
             </div>
 
-            {/* Lista de Versões do Admin */}
-            <div className="space-y-6">
+            {/* Lista Rolável de Versões do Admin */}
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3.5 sm:p-6 space-y-4 sm:space-y-5">
               {ADMIN_CHANGELOG_HISTORY.map((rel) => (
                 <div
                   key={rel.versao}
-                  className="bg-bat-bg-primary border border-bat-border rounded-2xl p-5 space-y-3.5 relative overflow-hidden"
+                  className="bg-bat-bg-primary border border-bat-border rounded-2xl p-3.5 sm:p-5 space-y-3 relative overflow-hidden"
                 >
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono text-sm font-bold text-bat-gold-400 bg-bat-gold-400/10 px-2.5 py-1 rounded-lg border border-bat-gold-400/30">
-                        v{rel.versao}
-                      </span>
-                      {rel.versao === CURRENT_ADMIN_VERSION && (
-                        <span className="text-[10px] font-bold text-emerald-400 bg-emerald-950/40 border border-emerald-500/40 px-2 py-0.5 rounded">
-                          ATIVO
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="font-mono text-xs sm:text-sm font-bold text-bat-gold-400 bg-bat-gold-400/10 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg border border-bat-gold-400/30">
+                          v{rel.versao}
                         </span>
-                      )}
-                      <h3 className="font-bold text-sm text-bat-text">{rel.titulo}</h3>
+                        {rel.versao === CURRENT_ADMIN_VERSION && (
+                          <span className="text-[10px] font-bold text-emerald-400 bg-emerald-950/40 border border-emerald-500/40 px-2 py-0.5 rounded">
+                            ATIVO
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-[10px] text-bat-text-muted font-mono">
+                        {formatarDataHoraVersao(rel.dataLancamento)}
+                      </span>
                     </div>
-                    <span className="text-[10px] text-bat-text-muted font-mono">
-                      {formatarDataHoraVersao(rel.dataLancamento)}
-                    </span>
+                    <h3 className="font-bold text-sm text-bat-text leading-snug break-words">
+                      {rel.titulo}
+                    </h3>
                   </div>
 
-                  <p className="text-xs text-bat-text-secondary leading-relaxed bg-bat-bg-card p-3 rounded-xl border border-bat-border/60">
+                  <p className="text-xs text-bat-text-secondary leading-relaxed bg-bat-bg-card p-3 rounded-xl border border-bat-border/60 break-words">
                     {rel.resumo}
                   </p>
 
-                  <div className="space-y-2 pt-1">
-                    <h4 className="text-[11px] font-bold text-bat-text-muted uppercase tracking-wider">
+                  <div className="space-y-2 pt-0.5">
+                    <h4 className="text-[10px] sm:text-[11px] font-bold text-bat-text-muted uppercase tracking-wider">
                       Módulos Atualizados:
                     </h4>
                     <div className="grid grid-cols-1 gap-2">
                       {rel.alteracoes.map((alt, idx) => (
                         <div
                           key={idx}
-                          className="flex items-start gap-2.5 text-xs text-bat-text-secondary bg-bat-bg-secondary/40 p-2.5 rounded-lg border border-bat-border/40"
+                          className="flex flex-col sm:flex-row sm:items-start gap-1.5 sm:gap-2.5 text-xs text-bat-text-secondary bg-bat-bg-secondary/40 p-2.5 sm:p-3 rounded-xl border border-bat-border/40 min-w-0"
                         >
-                          <span className="text-bat-gold-400 font-bold shrink-0 text-[11px] min-w-[120px]">
-                            [{alt.modulo}]
+                          <span className="inline-flex self-start rounded-md bg-bat-gold-400/10 border border-bat-gold-400/25 px-2 py-0.5 text-bat-gold-400 font-bold text-[10px] sm:text-[11px] sm:shrink-0 break-words max-w-full">
+                            {alt.modulo}
                           </span>
-                          <span className="leading-snug">{alt.descricao}</span>
+                          <span className="min-w-0 flex-1 leading-relaxed break-words">
+                            {alt.descricao}
+                          </span>
                         </div>
                       ))}
                     </div>
@@ -3469,12 +3486,12 @@ export default function AdminPage() {
               ))}
             </div>
 
-            {/* Rodapé com botão de fechar */}
-            <div className="pt-2 flex justify-end">
+            {/* Rodapé Fixo com Botão de Fechar */}
+            <div className="shrink-0 border-t border-bat-border p-3.5 sm:px-6 sm:py-4 bg-bat-bg-card flex justify-end">
               <button
                 type="button"
                 onClick={() => setModalAdminNovidadesAberto(false)}
-                className="btn-primary py-2 px-6 text-xs font-bold"
+                className="btn-primary w-full sm:w-auto py-2.5 px-6 text-xs font-bold cursor-pointer"
               >
                 Fechar Diário Tático
               </button>
