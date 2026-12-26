@@ -34,18 +34,17 @@ export function isRotaDeEstudo(pathname: string | null): boolean {
 const IDLE_TIMEOUT_MS = 2 * 60 * 1000;
 
 export function StudySessionTracker() {
-  const user = useAuthStore((state) => state.user);
+  const userId = useAuthStore((state) => state.user?.id);
   const pathname = usePathname();
-  const {
-    isActive,
-    isPaused,
-    isManuallyPaused,
-    initSession,
-    sendHeartbeat,
-    tick,
-    pauseSession,
-    resumeSession,
-  } = useStudySessionStore();
+  // Selectors granulares: evita re-render a cada segundo quando `duracaoSegundos` muda
+  const isActive = useStudySessionStore((s) => s.isActive);
+  const isPaused = useStudySessionStore((s) => s.isPaused);
+  const isManuallyPaused = useStudySessionStore((s) => s.isManuallyPaused);
+  const initSession = useStudySessionStore((s) => s.initSession);
+  const sendHeartbeat = useStudySessionStore((s) => s.sendHeartbeat);
+  const tick = useStudySessionStore((s) => s.tick);
+  const pauseSession = useStudySessionStore((s) => s.pauseSession);
+  const resumeSession = useStudySessionStore((s) => s.resumeSession);
 
   const emRota = isRotaDeEstudo(pathname);
 
@@ -74,50 +73,63 @@ export function StudySessionTracker() {
     }
   }, [emRota]);
 
-  // ─── Detecção de ociosidade (idle 2 min) ────────────────────
+  // ─── Detecção de ociosidade (idle 2 min) com throttle ───────
   const [ocioso, setOcioso] = useState(false);
+  const ociosoRef = useRef(false);
   const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastActivityTsRef = useRef(0);
 
   useEffect(() => {
     if (!emRota || !estudoAtivo) return;
 
-    const resetIdle = () => {
-      if (ocioso) {
-        setOcioso(false);
-      }
+    const agendarIdle = () => {
       if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
       idleTimerRef.current = setTimeout(() => {
+        ociosoRef.current = true;
         setOcioso(true);
       }, IDLE_TIMEOUT_MS);
     };
 
-    // Qualquer interação reseta o contador de ociosidade
+    const resetIdle = () => {
+      const agora = Date.now();
+      // Throttle de 1.5s: evita recriar timers a cada pixel de mousemove
+      if (!ociosoRef.current && agora - lastActivityTsRef.current < 1500) {
+        return;
+      }
+      lastActivityTsRef.current = agora;
+      if (ociosoRef.current) {
+        ociosoRef.current = false;
+        setOcioso(false);
+      }
+      agendarIdle();
+    };
+
     const eventos = ["mousemove", "keydown", "touchstart", "scroll", "click"];
     eventos.forEach((e) => window.addEventListener(e, resetIdle, { passive: true }));
 
     // Iniciar o timer de idle imediatamente
-    resetIdle();
+    agendarIdle();
 
     return () => {
       eventos.forEach((e) => window.removeEventListener(e, resetIdle));
       if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
     };
-  }, [emRota, estudoAtivo, ocioso]);
+  }, [emRota, estudoAtivo]);
 
   // ─── Pausar/despausar por ociosidade ────────────────────────
   useEffect(() => {
-    if (!user?.id) return;
+    if (!userId) return;
     if (ocioso && isActive && !isPaused) {
       pauseSession(false); // pausa automática por idle
     } else if (!ocioso && isActive && isPaused && !isManuallyPaused) {
       resumeSession();
     }
-  }, [ocioso, isActive, isPaused, isManuallyPaused, user?.id, pauseSession, resumeSession]);
+  }, [ocioso, isActive, isPaused, isManuallyPaused, userId, pauseSession, resumeSession]);
 
   // 1. Iniciar ou Retomar sessão SOMENTE quando o aluno estiver
   //    numa rota de estudo E com atividade real confirmada.
   useEffect(() => {
-    if (!user?.id) return;
+    if (!userId) return;
 
     if (emRota && estudoAtivo && !ocioso) {
       if (!isActive && !isPaused && !isManuallyPaused) {
@@ -130,7 +142,7 @@ export function StudySessionTracker() {
       // Saiu da trilha para dashboard, chat, ranking, perfil: pausa automaticamente para evitar fraudes!
       pauseSession(false);
     }
-  }, [user?.id, emRota, estudoAtivo, ocioso, isActive, isPaused, isManuallyPaused, initSession, resumeSession, pauseSession]);
+  }, [userId, emRota, estudoAtivo, ocioso, isActive, isPaused, isManuallyPaused, initSession, resumeSession, pauseSession]);
 
   // 2. Cronômetro de 1 segundo: SÓ avança se estiver na trilha, ativo e com aba visível
   useEffect(() => {

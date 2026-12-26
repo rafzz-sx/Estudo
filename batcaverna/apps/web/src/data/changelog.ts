@@ -4,7 +4,7 @@ import type { ReleaseItem } from '@batcaverna/types';
  * VERSÃO ATUAL DA PLATAFORMA BATCAVERNA
  * Esta é a ÚNICA constante de referência da versão do aplicativo web.
  */
-export const CURRENT_APP_VERSION = '3.9.0';
+export const CURRENT_APP_VERSION = '3.10.0';
 
 /**
  * HISTÓRICO CANÔNICO DE ATUALIZAÇÕES DA BATCAVERNA
@@ -17,6 +17,50 @@ export const CURRENT_APP_VERSION = '3.9.0';
  * - 'pequena': Muda o 3º número da direita (v3.5.X) -> 🛠️ Pequena Atualização (Ajustes, design, correções)
  */
 export const CHANGELOG_HISTORY: ReleaseItem[] = [
+  {
+    versao: '3.10.0',
+    dataLancamento: '2026-12-25T21:20:00-03:00',
+    titulo: 'Arsenal Completo EsPCEx (1.196 Questões + 250 Figuras Reais) & Turbo de Velocidade',
+    resumo:
+      'Grande reforço no Banco de Questões: chegaram todas as 12 provas oficiais da EsPCEx (2015 a 2026) com 1.196 questões oficiais verificadas, 250 gráficos, mapas, circuitos e imagens reais com zoom em tela cheia e remoção das antigas questões genéricas. Além disso, aplicamos um pacote completo de otimização de velocidade, estabilidade e correções em toda a plataforma.',
+    destaque: true,
+    impacto: 'major',
+    classificacao: 'grande',
+    alteracoes: [
+      {
+        id: 'banco-espcex-2015-2026',
+        tipo: 'novo',
+        titulo: '1.196 Questões Oficiais da EsPCEx (2015–2026)',
+        descricao:
+          'Todas as 12 provas oficiais da EsPCEx (1º e 2º dia) foram integradas com texto-base completo, enunciados, alternativas e gabarito oficial definitivo em Português (239), Matemática (239), Geografia (144), Química (144), Inglês (144), Física (143) e História (143), substituindo integralmente as antigas questões genéricas.',
+        tag: 'EsPCEx & Banco de Questões',
+      },
+      {
+        id: 'figuras-reais-lightbox-zoom',
+        tipo: 'novo',
+        titulo: '250 Figuras, Gráficos e Mapas Reais com Zoom em Tela Cheia',
+        descricao:
+          'As questões com gráficos, funções, circuitos, mapas e tirinhas agora exibem imagens reais recortadas em alta nitidez (WebP ultraleve) no Banco de Questões, Simulados, Caderno de Erros e Revisões — basta clicar na figura para ampliar em tela cheia.',
+        tag: 'Figuras & Visualização',
+      },
+      {
+        id: 'turbo-velocidade-performance',
+        tipo: 'melhoria',
+        titulo: 'Plataforma Mais Rápida e Responsiva',
+        descricao:
+          'Otimizamos o carregamento de fontes, reduzimos o tráfego de dados das listagens, paralelizamos consultas no servidor, eliminamos requisições duplicadas de notificações e adicionamos novos índices no banco para respostas muito mais rápidas.',
+        tag: 'Velocidade & Performance',
+      },
+      {
+        id: 'correcoes-perfil-simulado-matematica',
+        tipo: 'correcao',
+        titulo: 'Correções em Simulados, Fórmulas Matemáticas, Perfil & Segurança',
+        descricao:
+          'Corrigido o contador de questões resolvidas no Perfil, a revisão pós-simulado com alternativas e figuras, o filtro por dia de prova e blocos oficiais da EsPCEx, a renderização de valores monetários (R$) e matrizes em fórmulas matemáticas, além de reforços gerais de segurança no site e no app Android.',
+        tag: 'Estabilidade & Segurança',
+      },
+    ],
+  },
   {
     versao: '3.9.0',
     dataLancamento: '2026-11-24T22:00:00-03:00',

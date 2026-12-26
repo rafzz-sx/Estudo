@@ -120,10 +120,17 @@ export function tetoDaDuracao(
   agora: Date = new Date()
 ): number {
   const gravado = sessao.duracao_segundos ?? 0;
+  const inicioMs = new Date(sessao.iniciada_em).getTime();
   const referencia = new Date(sessao.ultima_atividade_em || sessao.iniciada_em).getTime();
   const desdeUltima = Math.max(0, Math.floor((agora.getTime() - referencia) / 1000));
+  const desdeInicio = Math.max(0, Math.floor((agora.getTime() - inicioMs) / 1000));
 
-  const teto = gravado + desdeUltima + TOLERANCIA_RELOGIO_SEGUNDOS;
+  // Trava dupla: nunca pode exceder nem o tempo desde o último heartbeat (+tolerância)
+  // nem o tempo real de relógio desde o início da sessão (+tolerância).
+  // Impede farm por rajada de heartbeats repetidos a cada poucos milissegundos.
+  const tetoPorIntervalo = gravado + desdeUltima + TOLERANCIA_RELOGIO_SEGUNDOS;
+  const tetoPorInicio = desdeInicio + TOLERANCIA_RELOGIO_SEGUNDOS;
+  const teto = Math.max(gravado, Math.min(tetoPorIntervalo, tetoPorInicio));
   return Math.min(teto, LIMITE_MAXIMO_SESSAO_SEGUNDOS);
 }
 

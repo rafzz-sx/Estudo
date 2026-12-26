@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase';
 import { getAuthUserFromRequest } from '@/lib/auth';
 import { INTERVALOS_DIAS } from '@/lib/revisao-espacada';
+import { uuidOuNulo } from '@/lib/seguranca';
 
 /**
  * GET /api/revisoes
@@ -28,7 +29,7 @@ export async function GET(req: NextRequest) {
     const limite = Math.min(50, Math.max(1, parseInt(searchParams.get('limite') || '20')));
 
     const supabase = createServerSupabaseClient();
-    const hoje = new Date().toISOString().slice(0, 10);
+    const hoje = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
 
     // Contadores executados sempre em paralelo (mesmo quando vencidas === 0)
     const [{ count: vencidas }, { count: futuras }, { count: aprendidas }] =
@@ -89,20 +90,36 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    const { data: questoes } = await supabase
+    const questaoIds = agendadas.map((a) => a.questao_id);
+    let questoes: any[] | null = null;
+    const resComUrl = await supabase
       .from('questoes')
       .select(
         `id, texto_base, enunciado, alternativas, ano, banca, dificuldade,
-         dia_prova, numero_original, figura_descricao, figura_svg,
+         dia_prova, numero_original, figura_descricao, figura_svg, figura_url,
          precisa_resolucao, anulada,
          concursos (sigla, nome, emoji, cor_tema),
          materias (nome, icone_emoji),
          assuntos (nome)`
       )
-      .in(
-        'id',
-        agendadas.map((a) => a.questao_id)
-      );
+      .in('id', questaoIds);
+
+    if (resComUrl.error && resComUrl.error.code === '42703') {
+      const resSemUrl = await supabase
+        .from('questoes')
+        .select(
+          `id, texto_base, enunciado, alternativas, ano, banca, dificuldade,
+           dia_prova, numero_original, figura_descricao, figura_svg,
+           precisa_resolucao, anulada,
+           concursos (sigla, nome, emoji, cor_tema),
+           materias (nome, icone_emoji),
+           assuntos (nome)`
+        )
+        .in('id', questaoIds);
+      questoes = resSemUrl.data;
+    } else {
+      questoes = resComUrl.data;
+    }
 
     const porId = new Map((questoes ?? []).map((q) => [q.id, q]));
 
@@ -156,10 +173,10 @@ export async function DELETE(req: NextRequest) {
       );
     }
 
-    const questaoId = new URL(req.url).searchParams.get('questao_id');
+    const questaoId = uuidOuNulo(new URL(req.url).searchParams.get('questao_id'));
     if (!questaoId) {
       return NextResponse.json(
-        { success: false, error: 'Informe a questão.' },
+        { success: false, error: 'Informe uma questão válida.' },
         { status: 400 }
       );
     }

@@ -189,6 +189,10 @@ function PerfilConteudo() {
             nivel_atual: d.nivel_atual,
             streak_dias: d.streak_dias,
             maior_combo_pessoal: d.maior_combo_pessoal,
+            questoes_respondidas: d.questoes_respondidas ?? d.total_questoes_respondidas ?? 0,
+            total_acertos: d.total_acertos ?? 0,
+            taxa_acerto: d.taxa_acerto ?? 0,
+            tempo_total_estudo: d.tempo_total_estudo ?? 0,
           });
         }
       }
@@ -416,6 +420,7 @@ function PerfilConteudo() {
       console.error("Erro no fluxo de upload:", err);
       setMsgFeedback(`⚠️ ${err.message || "Falha ao salvar arquivo."}`);
     } finally {
+      URL.revokeObjectURL(previewUrl);
       setUploadingAvatar(false);
       setUploadingBanner(false);
       setUploadProgress(null);
@@ -757,7 +762,9 @@ function PerfilConteudo() {
               <p className="text-bat-text-muted text-xs">Streak (dias)</p>
             </div>
             <div className="bg-bat-bg-card border border-bat-border rounded-xl p-4 text-center">
-              <p className="heading text-2xl text-bat-text font-bold">0</p>
+              <p className="heading text-2xl text-bat-text font-bold">
+                {(user?.questoes_respondidas ?? 0).toLocaleString("pt-BR")}
+              </p>
               <p className="text-bat-text-muted text-xs">Questões resolvidas</p>
             </div>
             <div className="bg-bat-bg-card border border-bat-border rounded-xl p-4 text-center">

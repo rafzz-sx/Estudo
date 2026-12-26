@@ -139,13 +139,17 @@ export function registrarTentativa(
  * seguro de errar.
  */
 export function ipDaRequisicao(req: Request): string {
+  // Prefere headers preenchidos diretamente pela edge (Vercel/Cloudflare),
+  // resistentes a spoofing manual de x-forwarded-for.
+  const realIp =
+    req.headers.get('x-vercel-forwarded-for')?.split(',')[0].trim() ||
+    req.headers.get('cf-connecting-ip')?.trim() ||
+    req.headers.get('x-real-ip')?.trim();
+  if (realIp) return realIp;
+
   const encaminhado = req.headers.get('x-forwarded-for');
   if (encaminhado) return encaminhado.split(',')[0].trim();
-  return (
-    req.headers.get('x-real-ip') ??
-    req.headers.get('cf-connecting-ip') ??
-    'desconhecido'
-  );
+  return 'desconhecido';
 }
 
 /**
@@ -208,12 +212,28 @@ export async function registrarTentativaDistribuida(
   }
 }
 
+function respostaLimiteExcedido(reiniciaEmSegundos: number): Response {
+  return new Response(
+    JSON.stringify({
+      success: false,
+      error: `Muitas tentativas. Tente de novo em ${reiniciaEmSegundos}s.`,
+    }),
+    {
+      status: 429,
+      headers: {
+        'Content-Type': 'application/json',
+        'Retry-After': String(reiniciaEmSegundos),
+        'X-RateLimit-Remaining': '0',
+      },
+    }
+  );
+}
+
 /**
  * Aplica o limite e devolve a resposta 429 pronta, ou null se pode seguir.
- *
- * Uso síncrono na rota:
- *   const bloqueio = aplicarLimite(req, 'login', 8, 300);
- *   if (bloqueio) return bloqueio;
+ * Quando `identificadorExtra` (ex.: e-mail) é informado, aplica DOIS limites
+ * independentes: um por IP (barra spraying/cadastro em massa variando o e-mail)
+ * e outro pelo identificador (barra força bruta distribuída na mesma conta).
  */
 export function aplicarLimite(
   req: Request,
@@ -222,30 +242,29 @@ export function aplicarLimite(
   janelaSegundos: number,
   identificadorExtra?: string
 ): Response | null {
-  const id = identificadorExtra ? `${ipDaRequisicao(req)}:${identificadorExtra}` : ipDaRequisicao(req);
-  const chave = `${rotulo}:${id}`;
-  const r = registrarTentativa(chave, maxTentativas, janelaSegundos);
-
-  if (r.permitido) return null;
-
-  return new Response(
-    JSON.stringify({
-      success: false,
-      error: `Muitas tentativas. Tente de novo em ${r.reiniciaEmSegundos}s.`,
-    }),
-    {
-      status: 429,
-      headers: {
-        'Content-Type': 'application/json',
-        'Retry-After': String(r.reiniciaEmSegundos),
-        'X-RateLimit-Remaining': '0',
-      },
-    }
+  const ip = ipDaRequisicao(req);
+  const limiteIp = registrarTentativa(
+    `${rotulo}:ip:${ip}`,
+    identificadorExtra ? Math.max(maxTentativas * 2, maxTentativas + 4) : maxTentativas,
+    janelaSegundos
   );
+  if (!limiteIp.permitido) return respostaLimiteExcedido(limiteIp.reiniciaEmSegundos);
+
+  if (identificadorExtra) {
+    const limiteId = registrarTentativa(
+      `${rotulo}:id:${identificadorExtra}`,
+      maxTentativas,
+      janelaSegundos
+    );
+    if (!limiteId.permitido) return respostaLimiteExcedido(limiteId.reiniciaEmSegundos);
+  }
+
+  return null;
 }
 
 /**
- * Versão assíncrona que prioriza Redis distribuído quando configurado
+ * Versão assíncrona que prioriza Redis distribuído quando configurado.
+ * Aplica verificação independente por IP e por identificador extra (quando fornecido).
  */
 export async function aplicarLimiteAsync(
   req: Request,
@@ -254,26 +273,24 @@ export async function aplicarLimiteAsync(
   janelaSegundos: number,
   identificadorExtra?: string
 ): Promise<Response | null> {
-  const id = identificadorExtra ? `${ipDaRequisicao(req)}:${identificadorExtra}` : ipDaRequisicao(req);
-  const chave = `${rotulo}:${id}`;
-  const r = await registrarTentativaDistribuida(chave, maxTentativas, janelaSegundos);
+  const ip = ipDaRequisicao(req);
+  const limiteIpMax = identificadorExtra
+    ? Math.max(maxTentativas * 2, maxTentativas + 4)
+    : maxTentativas;
 
-  if (r.permitido) return null;
+  if (identificadorExtra) {
+    const [rIp, rId] = await Promise.all([
+      registrarTentativaDistribuida(`${rotulo}:ip:${ip}`, limiteIpMax, janelaSegundos),
+      registrarTentativaDistribuida(`${rotulo}:id:${identificadorExtra}`, maxTentativas, janelaSegundos),
+    ]);
+    if (!rId.permitido) return respostaLimiteExcedido(rId.reiniciaEmSegundos);
+    if (!rIp.permitido) return respostaLimiteExcedido(rIp.reiniciaEmSegundos);
+    return null;
+  }
 
-  return new Response(
-    JSON.stringify({
-      success: false,
-      error: `Muitas tentativas. Tente de novo em ${r.reiniciaEmSegundos}s.`,
-    }),
-    {
-      status: 429,
-      headers: {
-        'Content-Type': 'application/json',
-        'Retry-After': String(r.reiniciaEmSegundos),
-        'X-RateLimit-Remaining': '0',
-      },
-    }
-  );
+  const rIp = await registrarTentativaDistribuida(`${rotulo}:ip:${ip}`, maxTentativas, janelaSegundos);
+  if (!rIp.permitido) return respostaLimiteExcedido(rIp.reiniciaEmSegundos);
+  return null;
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -399,10 +416,18 @@ export function validarMidiaUrl(
   if (valor === null || valor === '') return { ok: true };
   if (typeof valor !== 'string') return { ok: false, erro: 'Formato inválido.' };
 
-  // URL HTTP(S) (ex: Supabase Storage ou CDN)
-  if (/^https?:\/\//i.test(valor)) {
+  // URL HTTPS (ex: Supabase Storage ou CDN confiável — nunca http:// em claro)
+  if (/^https:\/\//i.test(valor)) {
     if (valor.length > 2048) {
       return { ok: false, erro: 'Endereço da mídia longo demais.' };
+    }
+    try {
+      const u = new URL(valor);
+      if (u.protocol !== 'https:') {
+        return { ok: false, erro: 'Use apenas endereços HTTPS seguros.' };
+      }
+    } catch {
+      return { ok: false, erro: 'Endereço da mídia inválido.' };
     }
 
     const urlSemQuery = valor.split('?')[0];
@@ -474,4 +499,52 @@ export function inteiroNaFaixa(
   const n = Number(bruto);
   if (!Number.isFinite(n)) return padrao;
   return Math.min(max, Math.max(min, Math.trunc(n)));
+}
+
+// ═══════════════════════════════════════════════════════════════
+// 5. Sanitização rigorosa de SVG (previne Stored XSS em figuras)
+// ═══════════════════════════════════════════════════════════════
+
+const SVG_TAGS_PROIBIDAS =
+  /<\s*(?:script|foreignObject|iframe|object|embed|applet|link|meta|base|form|input|button|textarea|select|audio|video|style|animate|set|animateTransform|animateMotion|handler)\b[^>]*>[\s\S]*?<\s*\/\s*(?:script|foreignObject|iframe|object|embed|applet|link|meta|base|form|input|button|textarea|select|audio|video|style|animate|set|animateTransform|animateMotion|handler)\s*>|<\s*(?:script|foreignObject|iframe|object|embed|applet|link|meta|base|form|input|button|textarea|select|audio|video|style|animate|set|animateTransform|animateMotion|handler)\b[^>]*\/?>/gi;
+
+const SVG_EVENTO_OU_ESQUEMA_PERIGOSO =
+  /(?:[\s/])on[a-z0-9_-]+\s*=|(?:href|src|action|formaction|xlink:href)\s*=\s*["']?\s*(?:javascript:|vbscript:|data\s*:\s*text\/html|data\s*:\s*image\/svg|https?:|\/\/)|&#x?[0-9a-f]+;/i;
+
+/**
+ * Verifica se um SVG contém vetores conhecidos de XSS (inclusive bypasses
+ * sem espaço como `<svg/onload=...>`, entidades HTML ou tags animadas).
+ */
+export function svgContemAmeaca(svg: string): boolean {
+  if (!svg) return false;
+  if (SVG_TAGS_PROIBIDAS.test(svg)) {
+    SVG_TAGS_PROIBIDAS.lastIndex = 0;
+    return true;
+  }
+  SVG_TAGS_PROIBIDAS.lastIndex = 0;
+  return SVG_EVENTO_OU_ESQUEMA_PERIGOSO.test(svg);
+}
+
+/**
+ * Sanitiza um SVG antes da renderização no cliente ou persistência no servidor.
+ * Remove tags ativas, event handlers (`on*`), URLs perigosas e entidades ofuscadas.
+ */
+export function sanitizarSvg(svgBruto: string | null | undefined): string | null {
+  if (!svgBruto || typeof svgBruto !== 'string') return null;
+  let limpo = svgBruto.trim();
+  if (!limpo || !/^<\s*svg\b/i.test(limpo)) return null;
+
+  // Remove tags ativas e seus corpos
+  limpo = limpo.replace(SVG_TAGS_PROIBIDAS, '');
+  // Remove atributos event handlers mesmo precedidos por `/` (ex: <svg/onload=...>)
+  limpo = limpo.replace(/([\s/])on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '$1');
+  // Remove href/xlink:href com esquemas perigosos ou externos
+  limpo = limpo.replace(
+    /((?:xlink:)?href)\s*=\s*(?:"\s*(?:javascript:|vbscript:|data:|https?:|\/\/)[^"]*"|'\s*(?:javascript:|vbscript:|data:|https?:|\/\/)[^']*')/gi,
+    ''
+  );
+  // Remove comentários HTML que poderiam esconder payloads
+  limpo = limpo.replace(/<!--[\s\S]*?-->/g, '');
+
+  return limpo.trim() || null;
 }

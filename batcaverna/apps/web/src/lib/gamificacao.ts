@@ -302,6 +302,7 @@ export interface ResultadoResposta {
   resolucao_passos: unknown;
   figura_descricao: string | null;
   figura_svg: string | null;
+  figura_url?: string | null;
   precisa_resolucao: boolean;
   // Repetição espaçada: quando esta questão volta para o aluno
   revisao: {
@@ -342,6 +343,7 @@ interface QuestaoParaCorrecao {
   resolucao_passos: unknown;
   figura_descricao: string | null;
   figura_svg: string | null;
+  figura_url?: string | null;
   precisa_resolucao: boolean | null;
   dificuldade: string | null;
   materia_id: string | null;
@@ -355,6 +357,7 @@ export interface DadosOtimizados {
   dadosUsuario?: any;
   dadosRevisao?: any;
   chutou?: boolean;
+  jaAcertouRecentemente?: boolean;
 }
 
 /**
@@ -405,23 +408,34 @@ export async function registrarResposta(
     filaAntes = data;
   }
 
-  const eraRevisao = !!filaAntes && filaAntes.ativa === true;
+  // Data no fuso BRT (UTC-3) para não virar o dia às 21h no Brasil
+  const hoje = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
+
+  // Só conta como revisão (bônus 1.6x) quando a revisão está realmente VENCIDA para hoje ou antes
+  const eraRevisao =
+    !!filaAntes &&
+    filaAntes.ativa === true &&
+    (!filaAntes.agendada_para || filaAntes.agendada_para <= hoje);
+
+  // Proteção anti-farm: se o aluno já acertou esta mesma questão recentemente (e não é revisão vencida),
+  // permite praticar e ver gabarito normalmente, mas não credita XP repetido nem infla combo/ranking.
+  const contaParaGamificacao = eraRevisao || !otimizados?.jaAcertouRecentemente;
+
+  const tempoSeguro = Math.max(0, Math.min(Math.trunc(Number(tempoGastoSegundos) || 0), 3600));
 
   const comboAnterior = user?.combo_atual ?? 0;
-  const novoCombo = correta ? comboAnterior + 1 : 0;
-  const xpGanho = calcularXpResposta(
-    correta,
-    questao.dificuldade,
-    novoCombo,
-    eraRevisao
-  );
+  const novoCombo = contaParaGamificacao
+    ? (correta ? comboAnterior + 1 : 0)
+    : comboAnterior;
+  const xpGanho = contaParaGamificacao
+    ? calcularXpResposta(correta, questao.dificuldade, novoCombo, eraRevisao)
+    : 0;
 
   const xpAntes = user?.xp_total ?? 0;
   const xpDepois = xpAntes + xpGanho;
   const nivelAntes = calcularNivel(xpAntes);
   const nivelDepois = calcularNivel(xpDepois);
 
-  const hoje = new Date().toISOString().slice(0, 10);
   const resStreak = avaliarStreak({
     ultimoDiaEstudado: user?.ultimo_dia_estudado ?? null,
     hoje,
@@ -432,47 +446,46 @@ export async function registrarResposta(
   const streak = resStreak.streak;
 
   const maiorCombo = Math.max(user?.maior_combo_pessoal ?? 0, novoCombo);
-  const totalRespondidas = (user?.total_questoes_respondidas ?? 0) + 1;
-  const totalAcertos = (user?.total_acertos ?? 0) + (correta ? 1 : 0);
+  const totalRespondidas = (user?.total_questoes_respondidas ?? 0) + (contaParaGamificacao ? 1 : 0);
+  const totalAcertos = (user?.total_acertos ?? 0) + (contaParaGamificacao && correta ? 1 : 0);
 
   // ─── EXECUÇÃO EM PARALELO DE TODAS AS GRAVAÇÕES ─────────────────────────────
-  // Em vez de 10 chamadas sequenciais que travavam a tela por segundos,
-  // todas as gravações disparam simultaneamente via Promise.all!
-
   // 1. Histórico da resposta
   const pHistorico = supabase.from('user_questao_respostas').insert({
     user_id: userId,
     questao_id: questao.id,
     resposta_dada: respostaDada.trim().toUpperCase().slice(0, 2),
     correta,
-    tempo_gasto_segundos: Math.max(0, Math.min(tempoGastoSegundos, 3600)),
+    tempo_gasto_segundos: tempoSeguro,
     combo_no_momento: novoCombo,
   });
 
   // 2. Estado do usuário
-  const pUser = supabase
-    .from('users')
-    .update({
-      xp_total: xpDepois,
-      nivel_atual: nivelDepois.nivel,
-      combo_atual: novoCombo,
-      combo_atualizado_em: new Date().toISOString(),
-      maior_combo_pessoal: maiorCombo,
-      streak_dias: streak,
-      maior_streak: Math.max(user?.maior_streak ?? 0, streak),
-      escudos_streak: resStreak.escudos,
-      escudo_recarregado_em: resStreak.recarregado_em,
-      escudos_usados_total:
-        (user?.escudos_usados_total ?? 0) + (resStreak.usou_escudo ? 1 : 0),
-      ultimo_dia_estudado: hoje,
-      total_questoes_respondidas: totalRespondidas,
-      total_acertos: totalAcertos,
-    })
-    .eq('id', userId);
+  const pUser = contaParaGamificacao
+    ? supabase
+        .from('users')
+        .update({
+          xp_total: xpDepois,
+          nivel_atual: nivelDepois.nivel,
+          combo_atual: novoCombo,
+          combo_atualizado_em: new Date().toISOString(),
+          maior_combo_pessoal: maiorCombo,
+          streak_dias: streak,
+          maior_streak: Math.max(user?.maior_streak ?? 0, streak),
+          escudos_streak: resStreak.escudos,
+          escudo_recarregado_em: resStreak.recarregado_em,
+          escudos_usados_total:
+            (user?.escudos_usados_total ?? 0) + (resStreak.usou_escudo ? 1 : 0),
+          ultimo_dia_estudado: hoje,
+          total_questoes_respondidas: totalRespondidas,
+          total_acertos: totalAcertos,
+        })
+        .eq('id', userId)
+    : Promise.resolve();
 
-  // 3. Estatística por matéria (executa em paralelo sem travar o resto)
+  // 3. Estatística por matéria (executa em paralelo sem travar o resto; requer concurso_id)
   const pMateriaStats = (async () => {
-    if (!questao.materia_id) return;
+    if (!contaParaGamificacao || !questao.materia_id || !questao.concurso_id) return;
     try {
       const { data: stat } = await supabase
         .from('user_materia_stats')
@@ -489,7 +502,7 @@ export async function registrarResposta(
           concurso_id: questao.concurso_id,
           questoes_respondidas: (stat?.questoes_respondidas ?? 0) + 1,
           acertos: (stat?.acertos ?? 0) + (correta ? 1 : 0),
-          tempo_segundos: (stat?.tempo_segundos ?? 0) + tempoGastoSegundos,
+          tempo_segundos: (stat?.tempo_segundos ?? 0) + tempoSeguro,
           atualizado_em: new Date().toISOString(),
         },
         { onConflict: 'user_id,materia_id,concurso_id' }
@@ -499,8 +512,9 @@ export async function registrarResposta(
     }
   })();
 
-  // 4. Contador de acertos da questão
+  // 4. Contador de acertos da questão (não polui estatística global em repetição de farm)
   const pQuestao = (async () => {
+    if (!contaParaGamificacao) return;
     try {
       const vezesResp = (questao.vezes_respondida ?? 0) + 1;
       const vezesAcert = (questao.vezes_acertada ?? 0) + (correta ? 1 : 0);
@@ -613,6 +627,7 @@ export async function registrarResposta(
     resolucao_passos: questao.resolucao_passos,
     figura_descricao: questao.figura_descricao,
     figura_svg: questao.figura_svg,
+    figura_url: questao.figura_url ?? null,
     precisa_resolucao: questao.precisa_resolucao ?? false,
     revisao,
     xp_ganho: xpGanho,

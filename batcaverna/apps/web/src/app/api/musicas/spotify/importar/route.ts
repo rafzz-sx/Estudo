@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase';
 import { getAuthUserFromRequest } from '@/lib/auth';
 import { buscarPrimeiroVideoYouTube } from '@/lib/youtube';
+import { aplicarLimiteAsync } from '@/lib/seguranca';
 
 /**
  * Extrai o ID da playlist a partir de URLs do Spotify como:
@@ -36,23 +37,28 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'Não autorizado' }, { status: 401 });
     }
 
+    // Rate limit: no máximo 3 importações de playlist Spotify a cada 10 minutos por aluno
+    const bloqueio = await aplicarLimiteAsync(req, 'spotify-importar', 3, 600, user.id);
+    if (bloqueio) return bloqueio;
+
     const body = await req.json().catch(() => ({}));
-    const rawUrl = String(body?.url ?? '').trim();
+    const rawUrl = String(body?.url ?? '').trim().slice(0, 500);
 
     const playlistId = extrairPlaylistId(rawUrl);
-    if (!playlistId) {
+    if (!playlistId || playlistId.length > 64) {
       return NextResponse.json(
         { success: false, error: 'Link de playlist do Spotify inválido. Exemplo: https://open.spotify.com/playlist/...' },
         { status: 400 }
       );
     }
 
-    // 1. Obter metadados e faixas da playlist pública do Spotify via página embed
+    // 1. Obter metadados e faixas da playlist pública do Spotify via página embed (com timeout)
     const embedRes = await fetch(`https://open.spotify.com/embed/playlist/${playlistId}`, {
       headers: {
         'User-Agent':
           'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
       },
+      signal: AbortSignal.timeout(8000),
     });
 
     if (!embedRes.ok) {

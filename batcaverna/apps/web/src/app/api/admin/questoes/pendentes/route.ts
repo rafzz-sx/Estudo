@@ -58,64 +58,84 @@ export async function GET(req: NextRequest) {
 
     const supabase = createServerSupabaseClient();
 
-    let query = supabase
-      .from('questoes')
-      .select(
-        `id, enunciado, texto_base, alternativas, resposta_correta, explicacao,
-         resolucao_passos, resolucao_status, precisa_resolucao, figura_descricao,
-         figura_svg, ano, dia_prova, numero_original, dificuldade, anulada,
-         vezes_respondida, vezes_acertada,
-         concursos ( sigla, nome ),
-         materias ( nome, icone_emoji ),
-         assuntos ( nome )`,
-        { count: 'exact' }
-      )
-      .eq('ativa', true);
+    const { data: adminDb } = await supabase
+      .from('users')
+      .select('role, ativo')
+      .eq('id', user.id)
+      .maybeSingle();
 
-    if (filtro === 'figura') {
-      // Depende de desenho e ainda não tem um: a descrição existe, o SVG não.
-      // `neq('figura_descricao', '')` porque a coluna aceita string vazia e
-      // uma descrição em branco não é uma figura pendente, é ruído.
-      query = query
-        .not('figura_descricao', 'is', null)
-        .neq('figura_descricao', '')
-        .is('figura_svg', null);
-    } else {
-      query = query.or('resolucao_status.eq.pendente,explicacao.is.null');
+    if (adminDb?.role !== 'admin' || adminDb?.ativo === false) {
+      return NextResponse.json(
+        { success: false, error: 'Acesso restrito ao administrador.' },
+        { status: 403 }
+      );
     }
 
-    if (concurso && concurso !== 'todos') {
-      const { data } = await supabase
-        .from('concursos')
-        .select('id')
-        .ilike('sigla', concurso)
-        .maybeSingle();
-      if (data) query = query.eq('concurso_id', data.id);
-    }
-
-    if (materia && materia !== 'todas') {
-      const { data } = await supabase
-        .from('materias')
-        .select('id')
-        .ilike('nome', materia)
-        .maybeSingle();
-      if (data) query = query.eq('materia_id', data.id);
-    }
-
-    // "erradas": prioriza o que mais derruba aluno. É a fila que rende.
-    if (ordem === 'erradas') {
-      query = query
-        .order('vezes_respondida', { ascending: false })
-        .order('vezes_acertada', { ascending: true });
-    } else {
-      query = query.order('ano', { ascending: false });
-    }
+    const [concursoRes, materiaRes] = await Promise.all([
+      concurso && concurso !== 'todos'
+        ? supabase.from('concursos').select('id').ilike('sigla', concurso).maybeSingle()
+        : Promise.resolve({ data: null }),
+      materia && materia !== 'todas'
+        ? supabase.from('materias').select('id').ilike('nome', materia).maybeSingle()
+        : Promise.resolve({ data: null }),
+    ]);
 
     const inicio = (page - 1) * perPage;
-    const { data, error, count } = await query.range(
-      inicio,
-      inicio + perPage - 1
-    );
+
+    const montarQuery = (comFiguraUrl: boolean) => {
+      const selectCols: string = comFiguraUrl
+        ? `id, enunciado, texto_base, alternativas, resposta_correta, explicacao,
+           resolucao_passos, resolucao_status, precisa_resolucao, figura_descricao,
+           figura_svg, figura_url, ano, dia_prova, numero_original, dificuldade, anulada,
+           vezes_respondida, vezes_acertada,
+           concursos ( sigla, nome ),
+           materias ( nome, icone_emoji ),
+           assuntos ( nome )`
+        : `id, enunciado, texto_base, alternativas, resposta_correta, explicacao,
+           resolucao_passos, resolucao_status, precisa_resolucao, figura_descricao,
+           figura_svg, ano, dia_prova, numero_original, dificuldade, anulada,
+           vezes_respondida, vezes_acertada,
+           concursos ( sigla, nome ),
+           materias ( nome, icone_emoji ),
+           assuntos ( nome )`;
+
+      let query = supabase
+        .from('questoes')
+        .select(selectCols, { count: 'exact' })
+        .eq('ativa', true);
+
+      if (filtro === 'figura') {
+        query = query
+          .not('figura_descricao', 'is', null)
+          .neq('figura_descricao', '')
+          .is('figura_svg', null);
+        if (comFiguraUrl) {
+          query = query.is('figura_url', null);
+        }
+      } else {
+        query = query.or('resolucao_status.eq.pendente,explicacao.is.null');
+      }
+
+      if (concursoRes.data) query = query.eq('concurso_id', concursoRes.data.id);
+      if (materiaRes.data) query = query.eq('materia_id', materiaRes.data.id);
+
+      if (ordem === 'erradas') {
+        query = query
+          .order('vezes_respondida', { ascending: false })
+          .order('vezes_acertada', { ascending: true });
+      } else {
+        query = query.order('ano', { ascending: false });
+      }
+
+      return query.range(inicio, inicio + perPage - 1);
+    };
+
+    let res = await montarQuery(true);
+    if (res.error && res.error.code === '42703') {
+      res = await montarQuery(false);
+    }
+
+    const { data, error, count } = res;
 
     if (error) throw error;
 

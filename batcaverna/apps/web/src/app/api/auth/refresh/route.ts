@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase';
+import { aplicarLimiteAsync } from '@/lib/seguranca';
 import {
   generateAccessToken,
   generateRefreshToken,
@@ -13,12 +14,15 @@ import {
 // ═══════════════════════════════════════════════════════════════
 export async function POST(req: NextRequest) {
   try {
+    const bloqueio = await aplicarLimiteAsync(req, 'auth-refresh', 30, 300);
+    if (bloqueio) return bloqueio;
+
     const body = await req.json().catch(() => ({}));
     const rawToken =
       body?.refresh_token ||
       req.cookies.get('bat_refresh_token')?.value;
 
-    if (!rawToken) {
+    if (!rawToken || typeof rawToken !== 'string') {
       return NextResponse.json(
         { success: false, error: 'Refresh token é obrigatório' },
         { status: 400 }
@@ -28,10 +32,10 @@ export async function POST(req: NextRequest) {
     const supabase = createServerSupabaseClient();
     const tokenHash = await hashToken(rawToken);
 
-    // ─── 1. Buscar refresh token no banco ────────────────────────
+    // ─── 1. Buscar refresh token + status da conta no banco ──────
     const { data: storedToken, error } = await supabase
       .from('refresh_tokens')
-      .select('*, users!inner(id, role)')
+      .select('*, users!inner(id, role, ativo, suspenso_ate)')
       .eq('token_hash', tokenHash)
       .maybeSingle();
 
@@ -42,9 +46,26 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // ─── 1.5 Bloquear renovação de contas banidas ou suspensas ───
+    const user = storedToken.users;
+    const estaSuspenso =
+      user?.suspenso_ate && new Date(user.suspenso_ate) > new Date();
+    if (!user || user.ativo === false || estaSuspenso) {
+      await supabase
+        .from('refresh_tokens')
+        .update({ revogado: true })
+        .eq('user_id', storedToken.user_id);
+
+      const resp = NextResponse.json(
+        { success: false, error: 'Conta desativada ou suspensa.' },
+        { status: 403 }
+      );
+      resp.cookies.delete('bat_access_token');
+      resp.cookies.delete('bat_refresh_token');
+      return resp;
+    }
+
     // ─── 2. Detecção de Replay / Reuso de Token Vazado ──────────
-    // Se o token já foi revogado e alguém tenta reutilizá-lo, é indício
-    // de roubo de sessão. Revoga preventivamente todas as sessões do usuário.
     if (storedToken.revogado) {
       console.warn(
         `[SEGURANÇA] Tentativa de reuso de refresh token revogado para o usuário ${storedToken.user_id}. Revogando sessões ativas.`
@@ -76,25 +97,41 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // ─── 4. Revogar o token atual (Uso Único) ────────────────────
-    await supabase
+    // ─── 4. Revogar o token atual atomicamente (Uso Único) ───────
+    const { data: revogadoAgora } = await supabase
       .from('refresh_tokens')
       .update({ revogado: true })
-      .eq('id', storedToken.id);
+      .eq('id', storedToken.id)
+      .eq('revogado', false)
+      .select('id');
+
+    if (!revogadoAgora || revogadoAgora.length === 0) {
+      return NextResponse.json(
+        { success: false, error: 'Sessão renovada em outra requisição. Tente novamente.' },
+        { status: 401 }
+      );
+    }
 
     // ─── 5. Emitir novo Access Token e novo Refresh Token (Rotação) ─
-    const user = storedToken.users;
     const newAccessToken = await generateAccessToken(user.id, user.role);
     const newRefreshToken = generateRefreshToken();
     const newHashedRefresh = await hashToken(newRefreshToken);
+    const maxAge = parseInt(process.env.JWT_ACCESS_EXPIRATION || '36000');
+    const novaExpiracao = new Date(Date.now() + maxAge * 1000).toISOString();
 
-    await supabase.from('refresh_tokens').insert({
-      user_id: user.id,
-      token_hash: newHashedRefresh,
-      dispositivo: storedToken.dispositivo || 'web',
-      expira_em: getRefreshTokenExpiry().toISOString(),
-      revogado: false,
-    });
+    await Promise.all([
+      supabase.from('refresh_tokens').insert({
+        user_id: user.id,
+        token_hash: newHashedRefresh,
+        dispositivo: storedToken.dispositivo || 'web',
+        expira_em: getRefreshTokenExpiry().toISOString(),
+        revogado: false,
+      }),
+      supabase
+        .from('users')
+        .update({ sessao_expira_em: novaExpiracao })
+        .eq('id', user.id),
+    ]);
 
     const response = NextResponse.json({
       success: true,
@@ -105,7 +142,6 @@ export async function POST(req: NextRequest) {
     });
 
     // ─── 6. Atualizar Cookies Seguros ─────────────────────────────
-    const maxAge = parseInt(process.env.JWT_ACCESS_EXPIRATION || '36000');
     response.cookies.set('bat_access_token', newAccessToken, {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',

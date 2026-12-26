@@ -24,6 +24,7 @@ interface QuestaoErrada {
   resolucao_passos: PassoResolucao[] | null;
   figura_descricao: string | null;
   figura_svg: string | null;
+  figura_url?: string | null;
   precisa_resolucao: boolean;
   ano: number | null;
   dificuldade: string;
@@ -869,7 +870,11 @@ export default function CadernoPage() {
                             return (
                               <>
                                 <TextoBaseCard texto={textoBaseFinal} />
-                                <QuadroFigura descricao={figuraDescricaoFinal} svg={q.figura_svg} />
+                                <QuadroFigura
+                                  descricao={figuraDescricaoFinal}
+                                  svg={q.figura_svg}
+                                  imagemUrl={q.figura_url}
+                                />
                               </>
                             );
                           })()}
@@ -974,6 +979,7 @@ export default function CadernoPage() {
                             passos={q.resolucao_passos}
                             figuraDescricao={q.figura_descricao}
                             figuraSvg={q.figura_svg}
+                            figuraUrl={q.figura_url}
                             precisaResolucao={q.precisa_resolucao}
                           />
 

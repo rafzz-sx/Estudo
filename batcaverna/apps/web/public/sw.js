@@ -26,7 +26,7 @@
 // o 'batcaverna-v1' da versão anterior nos navegadores dos alunos.
 // v3: a estratégia dos arquivos estáticos sem hash mudou de cache-first para
 // stale-while-revalidate. Trocar o nome expurga o que a regra antiga gravou.
-const CACHE_NAME = 'batcaverna-v3';
+const CACHE_NAME = 'batcaverna-v4';
 
 // Só o que é PÚBLICO e estável. Rota que exige login não entra aqui.
 const STATIC_ASSETS = ['/', '/manifest.json'];
@@ -123,15 +123,23 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // Não intercepta payloads RSC do Next.js App Router (evita misturar RSC com HTML no cache)
+  if (request.headers.get('RSC') === '1' || url.searchParams.has('_rsc')) {
+    return;
+  }
+
   // HTML: rede primeiro. Só cai no cache quando a rede falha — e só para
   // páginas públicas, que são as únicas gravadas (ver abaixo).
   event.respondWith(
     fetch(request)
       .then((resp) => {
-        // Grava só o que é público. Página autenticada não entra no cache:
-        // o proxy redireciona para /auth quando não há sessão, e a cópia
-        // gravada seria justamente a página de outra pessoa.
-        if (resp.ok && ehPublica(url.pathname)) {
+        const contentType = resp.headers.get('content-type') || '';
+        // Grava só o que é público e realmente HTML/JSON. Página autenticada não entra no cache.
+        if (
+          resp.ok &&
+          ehPublica(url.pathname) &&
+          (contentType.includes('text/html') || contentType.includes('application/json'))
+        ) {
           const clone = resp.clone();
           caches.open(CACHE_NAME).then((c) => c.put(request, clone));
         }

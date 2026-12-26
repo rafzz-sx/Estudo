@@ -3,11 +3,12 @@ import { createServerSupabaseClient } from '@/lib/supabase';
 import { getAuthUserFromRequest } from '@/lib/auth';
 import { calcularNivel } from '@batcaverna/utils';
 import { avaliarStreak } from '@/lib/gamificacao';
+import { aplicarLimiteAsync, uuidOuNulo } from '@/lib/seguranca';
 
 /**
  * POST /api/teoria/[id]/concluir
- * Marca um conteúdo teórico como estudado e concede XP — mas só na primeira
- * vez, para não virar um botão de farmar XP.
+ * Marca um conteúdo teórico como estudado e concede XP — de forma atômica,
+ * apenas na primeira conclusão de um conteúdo real existente.
  */
 const XP_POR_LEITURA = 25;
 
@@ -16,7 +17,7 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { id } = await params;
+    const { id: idBruto } = await params;
 
     const user = await getAuthUserFromRequest(req);
     if (!user) {
@@ -26,32 +27,65 @@ export async function POST(
       );
     }
 
+    const bloqueio = await aplicarLimiteAsync(req, 'teoria-concluir', 20, 60, user.id);
+    if (bloqueio) return bloqueio;
+
+    const id = uuidOuNulo(idBruto);
+    if (!id) {
+      return NextResponse.json(
+        { success: false, error: 'Conteúdo teórico inválido' },
+        { status: 400 }
+      );
+    }
+
     const supabase = createServerSupabaseClient();
 
-    const { data: jaLido } = await supabase
-      .from('user_teoria_progresso')
-      .select('concluido')
-      .eq('user_id', user.id)
-      .eq('teoria_id', id)
+    // 1. Confirma que o conteúdo teórico existe de fato no banco
+    const { data: teoriaExiste } = await supabase
+      .from('teoria_conteudo')
+      .select('id')
+      .eq('id', id)
       .maybeSingle();
 
-    const primeiraVez = !jaLido?.concluido;
+    if (!teoriaExiste) {
+      return NextResponse.json(
+        { success: false, error: 'Conteúdo teórico não encontrado' },
+        { status: 404 }
+      );
+    }
 
-    await supabase.from('user_teoria_progresso').upsert(
-      {
+    // 2. Inserção atômica: evita TOCTOU e farm infinito em requisições paralelas.
+    // Se já existir (erro 23505 unique_violation), verifica se concluido era false e só
+    // credita XP se a atualização condicional mudar de false -> true.
+    const agoraIso = new Date().toISOString();
+    const { error: insertErr } = await supabase
+      .from('user_teoria_progresso')
+      .insert({
         user_id: user.id,
         teoria_id: id,
         concluido: true,
-        visto_em: new Date().toISOString(),
-      },
-      { onConflict: 'user_id,teoria_id' }
-    );
-
-    if (!primeiraVez) {
-      return NextResponse.json({
-        success: true,
-        data: { xp_ganho: 0, ja_concluido: true },
+        visto_em: agoraIso,
       });
+
+    if (insertErr) {
+      if (insertErr.code === '23505') {
+        const { data: atualizado } = await supabase
+          .from('user_teoria_progresso')
+          .update({ concluido: true, visto_em: agoraIso })
+          .eq('user_id', user.id)
+          .eq('teoria_id', id)
+          .eq('concluido', false)
+          .select('teoria_id');
+
+        if (!atualizado || atualizado.length === 0) {
+          return NextResponse.json({
+            success: true,
+            data: { xp_ganho: 0, ja_concluido: true },
+          });
+        }
+      } else {
+        throw insertErr;
+      }
     }
 
     const { data: dados } = await supabase
@@ -65,10 +99,8 @@ export async function POST(
     const nivelAntes = calcularNivel(xpAntes);
     const nivel = calcularNivel(xpDepois);
 
-    // Ler teoria é estudar: conta para a corrente de dias como responder
-    // questão e como o cronômetro. Antes só a leitura ficava de fora, e
-    // quem passava o dia estudando teoria perdia o streak.
-    const hoje = new Date().toISOString().slice(0, 10);
+    // Data em BRT (UTC-3)
+    const hoje = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
     const resStreak = avaliarStreak({
       ultimoDiaEstudado: dados?.ultimo_dia_estudado ?? null,
       hoje,

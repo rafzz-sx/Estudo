@@ -278,6 +278,7 @@ function renderMathText(text: string): string {
     if (!processedPlain.includes("$")) {
       return escapeHtml(processedPlain);
     }
+    text = processedPlain;
   }
 
   const tokens: string[] = [];
@@ -290,6 +291,10 @@ function renderMathText(text: string): string {
     // Nenhum $ restante → processa resto procurando comandos LaTeX nus ou matemática pura
     if (idxSingle === -1) {
       const segmentProcessed = preprocessPlainTextMath(remaining);
+      if (segmentProcessed !== remaining && segmentProcessed.includes("$")) {
+        remaining = segmentProcessed;
+        continue;
+      }
       tokens.push(renderSegmentWithNakedMath(segmentProcessed));
       break;
     }
@@ -297,13 +302,13 @@ function renderMathText(text: string): string {
     // $$ aparece antes de $ (ou na mesma posição) → display math
     if (idxDouble !== -1 && idxDouble <= idxSingle) {
       if (idxDouble > 0) {
-        const seg = preprocessPlainTextMath(remaining.slice(0, idxDouble));
-        tokens.push(renderSegmentWithNakedMath(seg));
+        const before = remaining.slice(0, idxDouble);
+        const seg = preprocessPlainTextMath(before);
+        tokens.push(seg !== before && seg.includes("$") ? renderMathText(seg) : renderSegmentWithNakedMath(seg));
       }
       const closeIdx = remaining.indexOf("$$", idxDouble + 2);
       if (closeIdx === -1) {
-        const seg = preprocessPlainTextMath(remaining.slice(idxDouble));
-        tokens.push(renderSegmentWithNakedMath(seg));
+        tokens.push(renderSegmentWithNakedMath(remaining.slice(idxDouble)));
         break;
       }
       tokens.push(renderKatex(remaining.slice(idxDouble + 2, closeIdx), true));
@@ -311,18 +316,40 @@ function renderMathText(text: string): string {
       continue;
     }
 
-    // $ simples (inline math)
-    if (idxSingle > 0) {
-      const seg = preprocessPlainTextMath(remaining.slice(0, idxSingle));
-      tokens.push(renderSegmentWithNakedMath(seg));
+    // $ simples (inline math) — ignora cifrões monetários como R$ 100, US$ 50, U$ 20
+    const beforeSingle = remaining.slice(0, idxSingle);
+    const charAfterSingle = remaining[idxSingle + 1] ?? "";
+    const ehMoeda =
+      /(?:^|[\s([{"'«])(?:R|US|U|C|A|NZ|HK|S)$/i.test(beforeSingle) &&
+      (charAfterSingle === "" || /[\s\d,.]/.test(charAfterSingle));
+
+    if (ehMoeda) {
+      const seg = preprocessPlainTextMath(beforeSingle);
+      tokens.push(seg !== beforeSingle && seg.includes("$") ? renderMathText(seg) : renderSegmentWithNakedMath(seg));
+      tokens.push("$");
+      remaining = remaining.slice(idxSingle + 1);
+      continue;
     }
 
-    // Procura o $ de fechamento
+    if (idxSingle > 0) {
+      const seg = preprocessPlainTextMath(beforeSingle);
+      tokens.push(seg !== beforeSingle && seg.includes("$") ? renderMathText(seg) : renderSegmentWithNakedMath(seg));
+    }
+
+    // Procura o $ de fechamento (ignorando cifrões monetários como R$ / US$)
     let closeIdx = -1;
     for (let i = idxSingle + 1; i < remaining.length; i++) {
       if (remaining[i] === "$") {
         if (i + 1 < remaining.length && remaining[i + 1] === "$") continue;
         if (i > 0 && remaining[i - 1] === "\\") continue;
+        const antesDoFechamento = remaining.slice(idxSingle + 1, i);
+        const prox = remaining[i + 1] ?? "";
+        if (
+          /(?:^|[\s([{"'«])(?:R|US|U|C|A|NZ|HK|S)$/i.test(antesDoFechamento) &&
+          (prox === "" || /[\s\d,.]/.test(prox))
+        ) {
+          continue;
+        }
         closeIdx = i;
         break;
       }
@@ -399,15 +426,18 @@ function renderSegmentWithNakedMath(text: string): string {
  * Normaliza barras duplas escapadas (comuns em bancos de dados / JSON).
  */
 function renderKatex(latex: string, displayMode: boolean): string {
-  // Normaliza barras duplas (ex: \\frac -> \frac, \\sqrt -> \sqrt)
-  const normalized = latex.replace(/\\\\([a-zA-Z]+)/g, "\\$1");
+  // Normaliza barras duplas escapadas APENAS quando antecedem comandos LaTeX conhecidos,
+  // preservando `\\` como quebra de linha dentro de \begin{cases}, \begin{pmatrix}, etc.
+  const normalized = latex.replace(/\\\\([a-zA-Z]+)/g, (match, cmd: string) =>
+    KNOWN_MATH_COMMANDS.has(cmd) ? `\\${cmd}` : match
+  );
 
   try {
     return katex.renderToString(normalized, {
       displayMode,
       throwOnError: false,
       strict: false,
-      trust: true,
+      trust: false,
       // Macros comuns em provas brasileiras e militares
       macros: {
         "\\sen": "\\operatorname{sen}",

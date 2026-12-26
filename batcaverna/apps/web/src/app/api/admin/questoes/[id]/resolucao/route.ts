@@ -1,6 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase';
 import { getAuthUserFromRequest } from '@/lib/auth';
+import {
+  sanitizarSvg,
+  svgContemAmeaca,
+  uuidOuNulo,
+  validarMidiaUrl,
+} from '@/lib/seguranca';
 
 /**
  * PATCH /api/admin/questoes/[id]/resolucao
@@ -26,24 +32,26 @@ import { getAuthUserFromRequest } from '@/lib/auth';
 const STATUS_VALIDOS = new Set(['pendente', 'resumida', 'revisada']);
 const MAX_PASSOS = 12;
 
-// SVG cadastrado pelo admin é renderizado com dangerouslySetInnerHTML no
-// quadro branco da questão. Barramos aqui o que poderia executar script —
-// o admin é confiável, mas um copiar-e-colar de SVG da internet não é.
-const SVG_PERIGOSO =
-  /<\s*script|<\s*foreignObject|\son\w+\s*=|javascript:|<\s*iframe|<\s*use[^>]+href\s*=\s*["']?https?:/i;
-
 export async function PATCH(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { id } = await params;
+    const { id: idBruto } = await params;
 
     const admin = await getAuthUserFromRequest(req);
     if (admin?.role !== 'admin') {
       return NextResponse.json(
         { success: false, error: 'Acesso restrito ao administrador.' },
         { status: 403 }
+      );
+    }
+
+    const id = uuidOuNulo(idBruto);
+    if (!id) {
+      return NextResponse.json(
+        { success: false, error: 'Questão inválida.' },
+        { status: 400 }
       );
     }
 
@@ -98,15 +106,30 @@ export async function PATCH(
       atualizacao.figura_descricao = body.figura_descricao.trim() || null;
     }
 
+    if (body.figura_url !== undefined) {
+      if (body.figura_url === null || body.figura_url === '') {
+        atualizacao.figura_url = null;
+      } else {
+        const vUrl = validarMidiaUrl(body.figura_url);
+        if (!vUrl.ok) {
+          return NextResponse.json(
+            { success: false, error: vUrl.erro || 'URL da figura inválida.' },
+            { status: 400 }
+          );
+        }
+        atualizacao.figura_url = String(body.figura_url).trim();
+      }
+    }
+
     if (typeof body.figura_svg === 'string') {
       const svg = body.figura_svg.trim();
       if (svg) {
-        if (SVG_PERIGOSO.test(svg)) {
+        if (svgContemAmeaca(svg)) {
           return NextResponse.json(
             {
               success: false,
               error:
-                'Esse SVG contém script, evento inline ou referência externa. Cole um desenho estático.',
+                'Esse SVG contém script, evento inline, tag ativa ou referência externa. Cole um desenho estático.',
             },
             { status: 400 }
           );
@@ -118,7 +141,7 @@ export async function PATCH(
           );
         }
       }
-      atualizacao.figura_svg = svg || null;
+      atualizacao.figura_svg = svg ? sanitizarSvg(svg) : null;
     }
 
     // ─── Status ─────────────────────────────────────────────

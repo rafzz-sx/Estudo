@@ -49,6 +49,7 @@ export interface QuestaoImportada {
   resposta_correta: string | null;
   explicacao: string | null;
   figura_descricao: string | null;
+  figura_url?: string | null;
   anulada: boolean;
   hash_conteudo: string;
 }
@@ -231,6 +232,7 @@ const RE_ENUNCIADO = /^\s*ENUNCIADO\s*:\s*$/im;
 const RE_ALTERNATIVAS = /^\s*ALTERNATIVAS\s*:\s*$/im;
 const RE_ALT_LINHA = /^\s*(?:\(\s*([A-Ea-e])\s*\)|([A-Ea-e])\s*[)\.:\-–—])\s*(.*)$/;
 const RE_IMAGEM = /\[?\s*(?:DESCRI[ÇC][ÃA]O\s+DA\s+)?IMAGEM\s*:\s*([^\]\n]+)\]?/i;
+const RE_FIGURA_URL = /^\s*\[?\s*FIGURA_URL\s*:\s*(https:\/\/[^\]\s]+|\/images\/[^\]\s]+)\s*\]?\s*$/im;
 
 // ─── Seção de gabarito no fim do arquivo ─────────────────────
 const RE_GAB_LINHA =
@@ -463,9 +465,17 @@ export async function parsearProvaTxt(
     const gab = gabaritos.get(numeroBloco);
     const respostaCorreta = gab?.letra ?? null;
 
-    const fonteFigura = `${textoBase ?? ''}\n${enunciado}`;
+    const fonteFigura = `${textoBase ?? ''}\n${enunciado}\n${bloco}`;
     const mImg = fonteFigura.match(RE_IMAGEM);
     const figura = mImg ? limpar(mImg[1]) : null;
+    const mFigUrl = fonteFigura.match(RE_FIGURA_URL);
+    const figuraUrl = mFigUrl ? mFigUrl[1].trim() : null;
+    if (figuraUrl) {
+      if (textoBase) {
+        textoBase = limpar(textoBase.replace(RE_FIGURA_URL, '')) || null;
+      }
+      enunciado = limpar(enunciado.replace(RE_FIGURA_URL, ''));
+    }
 
     const motivo = motivoDeRejeicao({
       resposta_correta: respostaCorreta,
@@ -506,6 +516,7 @@ export async function parsearProvaTxt(
       resposta_correta: respostaCorreta,
       explicacao: gab?.explicacao ?? null,
       figura_descricao: figura,
+      figura_url: figuraUrl,
       anulada: gab?.anulada ?? false,
       hash_conteudo: await hashConteudo(opcoes.concurso_sigla, ano, enunciado),
     });

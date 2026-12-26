@@ -1,8 +1,9 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest, NextResponse, after } from 'next/server';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createServerSupabaseClient } from '@/lib/supabase';
 import { getAuthUserFromRequest } from '@/lib/auth';
 import {
+  aplicarLimiteAsync,
   inteiroNaFaixa,
   limparTexto,
   uuidOuNulo,
@@ -97,9 +98,6 @@ const TIPOS_VALIDOS = new Set(['texto', 'audio', 'imagem']);
 /** ~8 MB de base64 ≈ 6 MB de arquivo: cabe foto e áudio de voz. */
 const MAX_MIDIA_CHAT = 8 * 1024 * 1024;
 
-/** Cache em memória de amizades ativas por conversa (TTL 60s) para envio ultrarrápido */
-const amizadesAtivasCache = new Map<string, number>();
-
 /**
  * Confere que o usuário é um dos dois lados da conversa.
  *
@@ -132,7 +130,9 @@ async function participaDaConversa(
 
   if (!data) return { participa: false, outroId: null };
 
-  const ehGrupo = data.tipo === 'grupo' || !data.amizade_id;
+  // Somente conversas explicitamente do tipo 'grupo' são grupos.
+  // Conversas diretas com amizade_id = null (amizade desfeita) NÃO viram grupo.
+  const ehGrupo = data.tipo === 'grupo';
 
   // 1. Se o usuário está diretamente na tabela conversas (criador ou pontas da conversa)
   if (data.user_id_a === userId || data.user_id_b === userId || data.criador_id === userId) {
@@ -233,7 +233,6 @@ export async function GET(req: NextRequest) {
         duracao_segundos: m.duracao_segundos,
         enviado_em: m.enviado_em,
         lida: m.lida,
-        sinalizada_para_revisao: m.sinalizada_para_revisao,
         remetente: {
           id: m.autor?.id,
           apelido: m.autor?.apelido || 'Soldado',
@@ -257,6 +256,10 @@ export async function POST(req: NextRequest) {
   try {
     const user = await getUserFromRequest(req);
     if (!user) return NextResponse.json({ success: false, error: 'Não autorizado' }, { status: 401 });
+
+    // Rate limit por usuário/IP: máximo 30 mensagens por minuto
+    const bloqueio = await aplicarLimiteAsync(req, 'chat-mensagens', 30, 60, user.id);
+    if (bloqueio) return bloqueio;
 
     const body = await req.json().catch(() => ({}));
     const { conteudo, midia_url, duracao_segundos } = body;
@@ -312,51 +315,38 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Para conversas diretas, conferir se a amizade ainda está ativa. Reutiliza dados de acesso e cache rápido.
+    // Para conversas diretas, conferir sempre no banco se a amizade ainda está ativa
+    // (sem cache em memória para que bloqueio/desfazimento tenha efeito imediato).
     if (!acesso.ehGrupo) {
       let amizadeValida = false;
-      const agora = Date.now();
-      const expiraEm = amizadesAtivasCache.get(conversaId);
+      const amizadeId = acesso.amizade_id;
+      const userIdA = acesso.user_id_a;
+      const userIdB = acesso.user_id_b;
 
-      // 1. Atalho ultrarrápido: se já foi confirmada nos últimos 60s, não perde tempo consultando o banco
-      if (expiraEm && expiraEm > agora) {
-        amizadeValida = true;
-      } else {
-        const amizadeId = acesso.amizade_id;
-        const userIdA = acesso.user_id_a;
-        const userIdB = acesso.user_id_b;
+      if (amizadeId) {
+        const { data: amizadeInfo } = await supabase
+          .from('amizades')
+          .select('status')
+          .eq('id', amizadeId)
+          .maybeSingle();
 
-        if (amizadeId) {
-          const { data: amizadeInfo } = await supabase
-            .from('amizades')
-            .select('status')
-            .eq('id', amizadeId)
-            .maybeSingle();
-
-          if (amizadeInfo && amizadeInfo.status === 'aceita') {
-            amizadeValida = true;
-          }
-        } else if (userIdA && userIdB) {
-          // Fallback robusto: verifica se há amizade aceita entre os dois usuários
-          const { data: amizadeInfo } = await supabase
-            .from('amizades')
-            .select('id, status')
-            .or(
-              `and(user_id_solicitante.eq.${userIdA},user_id_destinatario.eq.${userIdB}),` +
-              `and(user_id_solicitante.eq.${userIdB},user_id_destinatario.eq.${userIdA})`
-            )
-            .eq('status', 'aceita')
-            .maybeSingle();
-
-          if (amizadeInfo) {
-            amizadeValida = true;
-            // Associa a amizade encontrada na conversa para requisições futuras
-            supabase.from('conversas').update({ amizade_id: amizadeInfo.id }).eq('id', conversaId).then();
-          }
+        if (amizadeInfo && amizadeInfo.status === 'aceita') {
+          amizadeValida = true;
         }
+      } else if (userIdA && userIdB) {
+        const { data: amizadeInfo } = await supabase
+          .from('amizades')
+          .select('id, status')
+          .or(
+            `and(user_id_solicitante.eq.${userIdA},user_id_destinatario.eq.${userIdB}),` +
+            `and(user_id_solicitante.eq.${userIdB},user_id_destinatario.eq.${userIdA})`
+          )
+          .eq('status', 'aceita')
+          .maybeSingle();
 
-        if (amizadeValida) {
-          amizadesAtivasCache.set(conversaId, agora + 60_000);
+        if (amizadeInfo) {
+          amizadeValida = true;
+          supabase.from('conversas').update({ amizade_id: amizadeInfo.id }).eq('id', conversaId).then();
         }
       }
 
@@ -374,7 +364,6 @@ export async function POST(req: NextRequest) {
     const analise = analisarMensagem(textoFinal);
 
     let novaMsg: any = null;
-    let mErr: any = null;
 
     // Criptografa o texto da mensagem em repouso
     const textoCifrado = textoFinal ? await encriptarTexto(textoFinal) : null;
@@ -432,24 +421,33 @@ export async function POST(req: NextRequest) {
       novaMsg = resComModeracao.data;
     }
 
-    // Atualizar timestamp da conversa em segundo plano (não bloqueia a resposta ao cliente)
-    supabase
-      .from('conversas')
-      .update({ ultima_mensagem_em: new Date().toISOString() })
-      .eq('id', conversaId)
-      .then();
+    // Usa Next.js `after()` para garantir execução em serverless sem atrasar a resposta
+    const agoraIso = new Date().toISOString();
+    after(async () => {
+      try {
+        await supabase
+          .from('conversas')
+          .update({ ultima_mensagem_em: agoraIso })
+          .eq('id', conversaId);
+      } catch (e) {
+        console.warn('Falha ao atualizar ultima_mensagem_em:', e);
+      }
 
-    // Alerta ao vivo para a moderação em segundo plano
-    if (analise.alertaImediato && textoFinal) {
-      avisarModeracao(supabase, {
-        analise,
-        mensagemId: novaMsg.id,
-        conversaId,
-        autorId: user.id,
-        destinatarioId: acesso.outroId,
-        texto: textoFinal,
-      }).catch((e) => console.error('Falha ao notificar moderação:', e));
-    }
+      if (analise.alertaImediato && textoFinal) {
+        try {
+          await avisarModeracao(supabase, {
+            analise,
+            mensagemId: novaMsg.id,
+            conversaId,
+            autorId: user.id,
+            destinatarioId: acesso.outroId,
+            texto: textoFinal,
+          });
+        } catch (e) {
+          console.error('Falha ao notificar moderação:', e);
+        }
+      }
+    });
 
     return NextResponse.json({
       success: true,

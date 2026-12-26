@@ -41,7 +41,7 @@ export function YouTubeGlobalPlayer() {
       try {
         iframeRef.current.contentWindow.postMessage(
           JSON.stringify({ event: "command", func, args }),
-          "*"
+          "https://www.youtube.com"
         );
       } catch (err) {
         console.warn("[YouTubeGlobalPlayer] Falha ao enviar comando postMessage:", err);
@@ -55,7 +55,7 @@ export function YouTubeGlobalPlayer() {
       try {
         iframeRef.current.contentWindow.postMessage(
           JSON.stringify({ event: "listening", id: 1, channel: "widget" }),
-          "*"
+          "https://www.youtube.com"
         );
       } catch {}
     }
@@ -162,7 +162,14 @@ export function YouTubeGlobalPlayer() {
 
   /** Escuta eventos vindos do iframe do YouTube para sincronizar término e estado */
   useEffect(() => {
+    const YOUTUBE_ORIGINS = new Set([
+      "https://www.youtube.com",
+      "https://www.youtube-nocookie.com",
+      "https://youtube.com",
+    ]);
+
     const tratarMensagem = (event: MessageEvent) => {
+      if (!YOUTUBE_ORIGINS.has(event.origin)) return;
       if (typeof event.data !== "string") return;
 
       try {
@@ -220,12 +227,19 @@ export function YouTubeGlobalPlayer() {
     };
   }, []);
 
-  // Se a faixa for trocada via fila, carrega o novo vídeo
+  // Se a faixa for trocada via fila, carrega o novo vídeo; se a fila esvaziar, desmonta o runtime do YouTube
   useEffect(() => {
+    if (fila.length === 0) {
+      currentVideoIdRef.current = null;
+      if (iframeRef.current && iframeRef.current.src && iframeRef.current.src !== "about:blank") {
+        iframeRef.current.src = "about:blank";
+      }
+      return;
+    }
     if (ehYouTube && videoIdAtual && videoIdAtual !== currentVideoIdRef.current) {
       carregarVideo(videoIdAtual, volume, 0);
     }
-  }, [ehYouTube, videoIdAtual, volume, carregarVideo]);
+  }, [fila.length, ehYouTube, videoIdAtual, volume, carregarVideo]);
 
   return (
     <div

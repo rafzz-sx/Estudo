@@ -133,12 +133,20 @@ function BatCavernaApp() {
     const { url } = request;
     if (!url) return false;
 
-    // Protocolos nativos de comunicação
+    // Bloqueia esquemas locais/perigosos
+    if (
+      url.startsWith("file:") ||
+      url.startsWith("content:") ||
+      url.startsWith("javascript:")
+    ) {
+      return false;
+    }
+
+    // Protocolos nativos de comunicação seguros
     if (
       url.startsWith("tel:") ||
       url.startsWith("mailto:") ||
       url.startsWith("whatsapp:") ||
-      url.startsWith("intent:") ||
       url.startsWith("market:")
     ) {
       Linking.canOpenURL(url)
@@ -159,18 +167,24 @@ function BatCavernaApp() {
 
     // Se for URL web externa (fora dos domínios oficiais da plataforma), abre no navegador nativo
     if (url.startsWith("http://") || url.startsWith("https://")) {
-      const allowedHosts = [
-        "estudo-tan.vercel.app",
-        "batcaverna.app",
-        "www.batcaverna.app",
-        "localhost",
-        "127.0.0.1",
-      ];
+      const allowedHosts = __DEV__
+        ? [
+            "estudo-tan.vercel.app",
+            "batcaverna.app",
+            "www.batcaverna.app",
+            "localhost",
+            "127.0.0.1",
+          ]
+        : [
+            "estudo-tan.vercel.app",
+            "batcaverna.app",
+            "www.batcaverna.app",
+          ];
 
       try {
-        // Extrai o host de forma segura
-        const match = url.match(/^https?:\/\/([^/?#]+)/i);
-        const host = match ? match[1].toLowerCase() : "";
+        // Extrai o hostname usando parser de URL real (imune a userinfo@spoof)
+        const parsed = new URL(url);
+        const host = parsed.hostname.toLowerCase();
         const isInternal =
           allowedHosts.some((allowed) => host === allowed) ||
           host.endsWith(".supabase.co") ||
@@ -186,6 +200,9 @@ function BatCavernaApp() {
 
         if (!isInternal) {
           Linking.openURL(url).catch(() => {});
+          return false;
+        }
+        if (parsed.protocol !== "https:" && !__DEV__) {
           return false;
         }
       } catch {
@@ -229,7 +246,7 @@ function BatCavernaApp() {
           ref={webViewRef}
           source={{ uri: PLATFORM_URL }}
           style={styles.webview}
-          mediaCapturePermissionGrantType="grant"
+          mediaCapturePermissionGrantType="grantIfSameHostElsePrompt"
           androidLayerType="hardware"
           overScrollMode="never"
           textZoom={100}
@@ -243,11 +260,11 @@ function BatCavernaApp() {
           mediaPlaybackRequiresUserAction={false}
           allowsFullscreenVideo={true}
           mixedContentMode="never"
-          originWhitelist={["https://*", "http://localhost:*"]}
+          originWhitelist={__DEV__ ? ["https://*", "http://localhost:*"] : ["https://*"]}
           cacheEnabled={true}
           cacheMode="LOAD_DEFAULT"
           setSupportMultipleWindows={false}
-          javaScriptCanOpenWindowsAutomatically={true}
+          javaScriptCanOpenWindowsAutomatically={false}
           injectedJavaScriptBeforeContentLoaded={INJECTED_JAVASCRIPT}
           onShouldStartLoadWithRequest={handleShouldStartLoadWithRequest}
           renderError={renderError}

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase';
-import { aplicarLimite, aplicarLimiteAsync } from '@/lib/seguranca';
+import { aplicarLimiteAsync } from '@/lib/seguranca';
 import {
   generateAccessToken,
   generateRefreshToken,
@@ -19,13 +19,21 @@ function getSupabase() {
 // ═══════════════════════════════════════════════════════════════
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
-    const { email, senha } = body;
+    const body = await req.json().catch(() => ({}));
+    const email = typeof body?.email === 'string' ? body.email : '';
+    const senha = typeof body?.senha === 'string' ? body.senha : '';
 
-    if (!email?.trim() || !senha) {
+    if (!email.trim() || !senha) {
       return NextResponse.json(
         { success: false, error: 'E-mail e senha são obrigatórios' },
         { status: 400 }
+      );
+    }
+
+    if (senha.length > 256 || email.length > 254) {
+      return NextResponse.json(
+        { success: false, error: 'E-mail ou senha incorretos' },
+        { status: 401 }
       );
     }
 
@@ -36,10 +44,16 @@ export async function POST(req: NextRequest) {
 
     const supabase = getSupabase();
 
-    // ─── Buscar usuário ───────────────────────────────────────
+    // ─── Buscar usuário (colunas explícitas: evita vazar campos internos) ─
     const { data: user, error } = await supabase
       .from('users')
-      .select('*')
+      .select(`
+        id, nome, apelido, email, senha_hash, email_verified,
+        avatar_url, banner_tipo, bio, role, xp_total, nivel_atual,
+        streak_dias, maior_streak, maior_combo_pessoal, combo_atual,
+        total_questoes_respondidas, total_acertos, tempo_estudo_total_segundos,
+        ativo, suspenso_ate, motivo_suspensao, tentativas_login_falhas, bloqueado_ate
+      `)
       .eq('email', emailNorm)
       .single();
 
@@ -181,8 +195,16 @@ export async function POST(req: NextRequest) {
       })
       .eq('id', user.id);
 
-    // ─── Retornar dados do usuário (sem senha) e SETAR COOKIES
-    const { senha_hash: _, ...userData } = user;
+    // ─── Retornar apenas dados seguros do usuário (sem senha nem campos internos de segurança)
+    const {
+      senha_hash: _sh,
+      tentativas_login_falhas: _tlf,
+      bloqueado_ate: _ba,
+      motivo_suspensao: _ms,
+      suspenso_ate: _sa,
+      ativo: _at,
+      ...userData
+    } = user;
 
     const response = NextResponse.json({
       success: true,

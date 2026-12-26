@@ -55,7 +55,7 @@ export async function POST(req: NextRequest) {
     const supabase = createServerSupabaseClient();
 
     // ─── 1. Resolve o Concurso ────────────────────────────────
-    let concursoId: string | null = body?.concurso_id ?? null;
+    let concursoId: string | null = uuidOuNulo(body?.concurso_id);
     let concursoSigla: string = String(body?.concurso ?? '').trim().toUpperCase();
 
     if (!concursoId && concursoSigla) {
@@ -132,12 +132,16 @@ export async function POST(req: NextRequest) {
         ? formatoOficial.questoes
         : Math.min(180, Math.max(5, Number(body?.total_questoes) || preset.questoes));
 
-    const duracaoMinutos =
+    const duracaoBruta =
       idsEspecificos
-        ? Math.max(5, Number(body?.duracao_minutos) || Math.ceil(idsEspecificos.length * 2.5))
+        ? Number(body?.duracao_minutos) || Math.ceil(idsEspecificos.length * 2.5)
         : tipo === 'oficial'
         ? formatoOficial.minutos
-        : Math.max(5, Number(body?.duracao_minutos) || preset.minutos);
+        : Number(body?.duracao_minutos) || preset.minutos;
+    const duracaoMinutos = Math.min(
+      480,
+      Math.max(5, Number.isFinite(duracaoBruta) ? Math.round(duracaoBruta) : preset.minutos)
+    );
 
     // ─── 3. Modo de Dificuldade ──────────────────────────────
     const modoDificuldade: ModoDificuldade = [
@@ -198,7 +202,10 @@ export async function POST(req: NextRequest) {
 
     // ─── 6. Verificação de Estoque Disponível ─────────────────
     const filtrarContagem = (q: any) => {
-      let r = q.eq('concurso_id', concursoId).eq('ativa', true);
+      let r = q
+        .eq('concurso_id', concursoId)
+        .eq('ativa', true)
+        .or('anulada.is.null,anulada.eq.false');
       if (materiaId) r = r.eq('materia_id', materiaId);
       if (ano) r = r.eq('ano', ano);
       return r;
@@ -361,14 +368,29 @@ export async function POST(req: NextRequest) {
     if (sErr) throw sErr;
 
     // ─── 9. Busca as Questões SEM Gabarito ────────────────────
-    const { data: questoes } = await supabase
+    let questoes: any[] | null = null;
+    const resComUrl = await supabase
       .from('questoes')
       .select(
         `id, texto_base, enunciado, alternativas, ano, banca, dificuldade,
-         figura_descricao, figura_svg, numero_original,
+         figura_descricao, figura_svg, figura_url, numero_original,
          concursos (sigla, emoji), materias (nome, icone_emoji), assuntos (nome)`
       )
       .in('id', ids);
+
+    if (resComUrl.error && resComUrl.error.code === '42703') {
+      const resSemUrl = await supabase
+        .from('questoes')
+        .select(
+          `id, texto_base, enunciado, alternativas, ano, banca, dificuldade,
+           figura_descricao, figura_svg, numero_original,
+           concursos (sigla, emoji), materias (nome, icone_emoji), assuntos (nome)`
+        )
+        .in('id', ids);
+      questoes = resSemUrl.data;
+    } else {
+      questoes = resComUrl.data;
+    }
 
     // Preserva a ordem estrita dos blocos e disciplinas definida pelo algoritmo
     const porId = new Map((questoes ?? []).map((q) => [q.id, q]));

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase';
 import { getAuthUserFromRequest } from '@/lib/auth';
+import { limparCacheDistribuicao } from '@/lib/distribuicao-prova';
 import {
   parsearProvaTxt,
   type QuestaoImportada,
@@ -35,7 +36,14 @@ const LIMITE_CARACTERES = 3_000_000; // ~3 MB de texto; a maior prova tem 170 KB
 
 async function exigirAdmin(req: NextRequest) {
   const user = await getAuthUserFromRequest(req);
-  return user?.role === 'admin' ? user : null;
+  if (user?.role !== 'admin') return null;
+  const supabase = createServerSupabaseClient();
+  const { data } = await supabase
+    .from('users')
+    .select('role, ativo')
+    .eq('id', user.id)
+    .maybeSingle();
+  return data?.role === 'admin' && data?.ativo !== false ? user : null;
 }
 
 export async function POST(req: NextRequest) {
@@ -267,44 +275,65 @@ export async function POST(req: NextRequest) {
     }
 
     // 4.4 As questões, em lotes
-    const linhas = paraInserir.map((q) => ({
-      concurso_id: concurso.id,
-      materia_id: mapaMateria.get(q.materia) ?? null,
-      assunto_id: mapaAssunto.get(`${q.materia}||${q.assunto}`) ?? null,
-      enunciado: q.enunciado,
-      texto_base: q.texto_base,
-      alternativas: q.alternativas,
-      resposta_correta: q.resposta_correta,
-      explicacao: q.explicacao,
-      ano: q.ano,
-      banca: q.banca,
-      dificuldade: q.dificuldade,
-      dia_prova: q.dia_prova,
-      numero_ordem: q.numero_ordem,
-      numero_original: q.numero_original,
-      figura_descricao: q.figura_descricao,
-      anulada: q.anulada,
-      // Sem explicação oficial não há como derivar passos honestos; a
-      // questão entra como 'pendente' e aparece na fila de revisão do
-      // painel para alguém escrever a resolução.
-      resolucao_status: q.explicacao ? 'resumida' : 'pendente',
-      hash_conteudo: q.hash_conteudo,
-      arquivo_origem: `painel:${concurso.sigla}${diaProva ? `-${diaProva}` : ''}`,
-      ativa: true,
-    }));
+    const montarLinha = (q: QuestaoImportada, comFiguraUrl: boolean) => {
+      const diaMatch = q.dia_prova ? String(q.dia_prova).match(/[12]/) : null;
+      const diaInt = diaMatch ? Number(diaMatch[0]) : null;
+      const base: Record<string, unknown> = {
+        concurso_id: concurso.id,
+        materia_id: mapaMateria.get(q.materia) ?? null,
+        assunto_id: mapaAssunto.get(`${q.materia}||${q.assunto}`) ?? null,
+        enunciado: q.enunciado,
+        texto_base: q.texto_base,
+        alternativas: q.alternativas,
+        resposta_correta: q.resposta_correta,
+        explicacao: q.explicacao,
+        ano: q.ano,
+        banca: q.banca,
+        dificuldade: q.dificuldade,
+        dia_prova: diaInt,
+        numero_ordem: q.numero_ordem,
+        numero_original: q.numero_original,
+        figura_descricao: q.figura_descricao,
+        anulada: q.anulada,
+        // Sem explicação oficial não há como derivar passos honestos; a
+        // questão entra como 'pendente' e aparece na fila de revisão do
+        // painel para alguém escrever a resolução.
+        resolucao_status: q.explicacao ? 'resumida' : 'pendente',
+        hash_conteudo: q.hash_conteudo,
+        arquivo_origem: `painel:${concurso.sigla}${diaProva ? `-${diaProva}` : ''}`,
+        ativa: true,
+      };
+      if (comFiguraUrl && q.figura_url) {
+        base.figura_url = q.figura_url;
+      }
+      return base;
+    };
 
     let inseridas = 0;
     const falhas: string[] = [];
+    let suportaFiguraUrl = true;
 
-    for (let i = 0; i < linhas.length; i += 100) {
-      const lote = linhas.slice(i, i + 100);
-      const { data, error } = await supabase
+    for (let i = 0; i < paraInserir.length; i += 100) {
+      const fatia = paraInserir.slice(i, i + 100);
+      let lote = fatia.map((q) => montarLinha(q, suportaFiguraUrl));
+      let { data, error } = await supabase
         .from('questoes')
         .insert(lote)
         .select('id, hash_conteudo');
 
+      if (error && error.code === '42703' && suportaFiguraUrl) {
+        suportaFiguraUrl = false;
+        lote = fatia.map((q) => montarLinha(q, false));
+        const retry = await supabase
+          .from('questoes')
+          .insert(lote)
+          .select('id, hash_conteudo');
+        data = retry.data;
+        error = retry.error;
+      }
+
       if (error) {
-        falhas.push(error.message);
+        falhas.push('Erro ao inserir lote no banco.');
         continue;
       }
 
@@ -321,6 +350,10 @@ export async function POST(req: NextRequest) {
           }))
         );
       }
+    }
+
+    if (inseridas > 0) {
+      limparCacheDistribuicao(concurso.id);
     }
 
     const duracao = Math.max(1, Math.round((Date.now() - inicio) / 1000));

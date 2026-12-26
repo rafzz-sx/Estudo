@@ -107,16 +107,35 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    // ─── 2. Plano ativo e contagem regressiva ────────────────
-    const { data: plano } = await supabase
-      .from('planos_estudo')
-      .select('id, nome, data_prova, horas_por_semana')
-      .eq('user_id', user.id)
-      .eq('concurso_id', concurso.id)
-      .eq('ativo', true)
-      .order('criado_em', { ascending: false })
-      .limit(1)
-      .maybeSingle();
+    // ─── 2, 3, 4 e Projeção EM PARALELO (corta latência do dashboard pela metade!) ─
+    const hojeISO = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
+
+    const [planoRes, revisoesRes, diagRes, projecao] = await Promise.all([
+      supabase
+        .from('planos_estudo')
+        .select('id, nome, data_prova, horas_por_semana')
+        .eq('user_id', user.id)
+        .eq('concurso_id', concurso.id)
+        .eq('ativo', true)
+        .order('criado_em', { ascending: false })
+        .limit(1)
+        .maybeSingle(),
+      supabase
+        .from('revisoes_agendadas')
+        .select('id', { count: 'exact', head: true })
+        .eq('user_id', user.id)
+        .eq('ativa', true)
+        .lte('agendada_para', hojeISO),
+      carregarDiagnosticoCompleto(supabase, user.id, concurso.id, 12),
+      projetarNota(supabase, user.id, concurso.id, concurso.sigla).catch((e) => {
+        console.warn('Aviso: projeção de nota indisponível:', e);
+        return null;
+      }),
+    ]);
+
+    const plano = planoRes.data;
+    const revisoesHoje = revisoesRes.count;
+    const { erros, radar, evolucao } = diagRes;
 
     let diasParaProva: number | null = null;
     if (plano?.data_prova) {
@@ -126,22 +145,6 @@ export async function GET(req: NextRequest) {
       diasParaProva = Math.round((alvo.getTime() - hoje.getTime()) / 86_400_000);
     }
 
-    // ─── 3. Revisões vencidas ────────────────────────────────
-    const hojeISO = new Date().toISOString().slice(0, 10);
-    const { count: revisoesHoje } = await supabase
-      .from('revisoes_agendadas')
-      .select('id', { count: 'exact', head: true })
-      .eq('user_id', user.id)
-      .eq('ativa', true)
-      .lte('agendada_para', hojeISO);
-
-    // ─── 4. Diagnóstico completo (1 única query de respostas em vez de 3) ───
-    const { erros, radar, evolucao } = await carregarDiagnosticoCompleto(
-      supabase,
-      user.id,
-      concurso.id,
-      12
-    );
     const errosAbertos = erros.total;
 
     const fracos = radar
@@ -270,15 +273,6 @@ export async function GET(req: NextRequest) {
         emoji: '🚀',
         urgencia: 'baixa',
       });
-    }
-
-    // A projeção é a última coisa a ser calculada e a mais tolerante a
-    // falha: ela é um extra da tela, e o painel precisa abrir mesmo sem ela.
-    let projecao = null;
-    try {
-      projecao = await projetarNota(supabase, user.id, concurso.id, concurso.sigla);
-    } catch (e) {
-      console.warn('Aviso: projeção de nota indisponível:', e);
     }
 
     return NextResponse.json({

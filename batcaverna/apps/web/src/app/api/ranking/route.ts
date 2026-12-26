@@ -95,13 +95,15 @@ export async function GET(req: NextRequest) {
     if (periodo === 'semanal') dataCorte = new Date(Date.now() - 7 * 86_400_000);
     else if (periodo === 'mensal') dataCorte = new Date(Date.now() - 30 * 86_400_000);
 
-    // ─── 1. Quem pediu para não aparecer (aplicado após cache) ──
-    const { data: ocultos } = await supabase
-      .from('user_privacy_settings')
-      .select('user_id')
-      .eq('ocultar_do_ranking', true);
+    // ─── 1. Quem pediu para não aparecer (paginado via lerTudo para não vazar após 1.000 ocultos) ─
+    const ocultos = await lerTudo<{ user_id: string }>(() =>
+      supabase
+        .from('user_privacy_settings')
+        .select('user_id')
+        .eq('ocultar_do_ranking', true)
+    );
 
-    const escondidos = new Set((ocultos ?? []).map((o) => o.user_id));
+    const escondidos = new Set(ocultos.map((o) => o.user_id));
 
     const chaveCache = `${tipo}:${periodo}:${(concurso || 'todos').toUpperCase()}`;
     const agoraMs = Date.now();
@@ -259,6 +261,13 @@ export async function GET(req: NextRequest) {
         (a, b) => b.valor - a.valor || b.percentual_acerto - a.percentual_acerto
       );
 
+    // Limpa entradas expiradas para evitar crescimento ilimitado de RAM
+    if (rankingCache.size > 100) {
+      const nowCleanup = Date.now();
+      for (const [k, v] of rankingCache) {
+        if (v.expiraEm <= nowCleanup) rankingCache.delete(k);
+      }
+    }
     rankingCache.set(chaveCache, {
       expiraEm: Date.now() + RANKING_CACHE_TTL_MS,
       itens: podioOrdenado,

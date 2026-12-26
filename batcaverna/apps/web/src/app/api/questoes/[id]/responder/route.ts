@@ -2,20 +2,18 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase';
 import { getAuthUserFromRequest } from '@/lib/auth';
 import { registrarResposta } from '@/lib/gamificacao';
+import { aplicarLimiteAsync, inteiroNaFaixa, uuidOuNulo } from '@/lib/seguranca';
 
 /**
  * POST /api/questoes/[id]/responder
  * Body: { resposta_dada: "B", tempo_gasto_segundos?: number }
- *
- * O combo NÃO vem mais do cliente. Ele é lido e gravado no banco, senão
- * bastava recarregar a página para zerar (ou forjar) a sequência.
  */
 export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { id: questaoId } = await params;
+    const { id: idBruto } = await params;
 
     const user = await getAuthUserFromRequest(req);
     if (!user) {
@@ -25,9 +23,20 @@ export async function POST(
       );
     }
 
+    const bloqueio = await aplicarLimiteAsync(req, 'responder-questao', 60, 60, user.id);
+    if (bloqueio) return bloqueio;
+
+    const questaoId = uuidOuNulo(idBruto);
+    if (!questaoId) {
+      return NextResponse.json(
+        { success: false, error: 'Questão inválida' },
+        { status: 400 }
+      );
+    }
+
     const body = await req.json().catch(() => ({}));
-    const respostaDada: string | undefined = body?.resposta_dada;
-    const tempoGasto: number = Number(body?.tempo_gasto_segundos) || 0;
+    const respostaDada: string | undefined = typeof body?.resposta_dada === 'string' ? body.resposta_dada : undefined;
+    const tempoGasto: number = inteiroNaFaixa(body?.tempo_gasto_segundos, 0, 3600, 0);
     const chutou: boolean = body?.chutou === true;
 
     if (!respostaDada || !/^[A-Ea-e]$/.test(respostaDada.trim())) {
@@ -38,16 +47,15 @@ export async function POST(
     }
 
     const supabase = createServerSupabaseClient();
+    const seteDiasAtrasISO = new Date(Date.now() - 7 * 86_400_000).toISOString();
 
     // ─── BUSCA PARALELA (1 único round-trip) ─────────────────────────────
-    // Carrega a questão, o estado do usuário e o agendamento de revisão
-    // simultaneamente, cortando 3 consultas sequenciais em 1 só.
-    const [qRes, uRes, revRes] = await Promise.all([
+    const [qResInicial, uRes, revRes, acertoRecenteRes] = await Promise.all([
       supabase
         .from('questoes')
         .select(
           `id, resposta_correta, anulada, explicacao, explicacao_alternativas,
-           resolucao_passos, figura_descricao, figura_svg, precisa_resolucao,
+           resolucao_passos, figura_descricao, figura_svg, figura_url, precisa_resolucao,
            dificuldade, materia_id, concurso_id, bizu_relacionado_id,
            vezes_respondida, vezes_acertada`
         )
@@ -69,7 +77,33 @@ export async function POST(
         .eq('user_id', user.id)
         .eq('questao_id', questaoId)
         .maybeSingle(),
+      supabase
+        .from('user_questao_respostas')
+        .select('id')
+        .eq('user_id', user.id)
+        .eq('questao_id', questaoId)
+        .eq('correta', true)
+        .gte('respondido_em', seteDiasAtrasISO)
+        .limit(1),
     ]);
+
+    // Fallback seguro se a coluna figura_url ainda não foi migrada no Supabase
+    let qRes: any = qResInicial;
+    if (
+      qResInicial.error &&
+      (qResInicial.error.code === '42703' || qResInicial.error.message?.includes('figura_url'))
+    ) {
+      qRes = await supabase
+        .from('questoes')
+        .select(
+          `id, resposta_correta, anulada, explicacao, explicacao_alternativas,
+           resolucao_passos, figura_descricao, figura_svg, precisa_resolucao,
+           dificuldade, materia_id, concurso_id, bizu_relacionado_id,
+           vezes_respondida, vezes_acertada`
+        )
+        .eq('id', questaoId)
+        .single();
+    }
 
     const questao = qRes.data;
     if (qRes.error || !questao) {
@@ -89,6 +123,7 @@ export async function POST(
         dadosUsuario: uRes.data,
         dadosRevisao: revRes.data,
         chutou,
+        jaAcertouRecentemente: Boolean(acertoRecenteRes.data && acertoRecenteRes.data.length > 0),
       }
     );
 

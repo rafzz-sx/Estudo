@@ -1,11 +1,29 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase';
 import { getAuthUserFromRequest } from '@/lib/auth';
-import { limparTermoBusca, uuidOuNulo } from '@/lib/seguranca';
+import {
+  inteiroNaFaixa,
+  limparTermoBusca,
+  sanitizarSvg,
+  svgContemAmeaca,
+  uuidOuNulo,
+  validarMidiaUrl,
+} from '@/lib/seguranca';
+import { limparCacheDiagnostico } from '@/lib/diagnostico';
+import { limparCacheDistribuicao } from '@/lib/distribuicao-prova';
 
 async function exigirAdmin(req: NextRequest) {
   const user = await getAuthUserFromRequest(req);
-  return user?.role === 'admin' ? user : null;
+  if (!user || user.role !== 'admin') return null;
+  const supabase = createServerSupabaseClient();
+  const { data } = await supabase
+    .from('users')
+    .select('id, role, ativo, suspenso_ate')
+    .eq('id', user.id)
+    .maybeSingle();
+  if (!data || data.role !== 'admin' || data.ativo === false) return null;
+  if (data.suspenso_ate && new Date(data.suspenso_ate) > new Date()) return null;
+  return user;
 }
 
 /**
@@ -33,11 +51,8 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const supabase = createServerSupabaseClient();
 
-    const page = Math.max(1, parseInt(searchParams.get('page') || '1'));
-    const perPage = Math.min(
-      50,
-      Math.max(1, parseInt(searchParams.get('per_page') || '20'))
-    );
+    const page = inteiroNaFaixa(searchParams.get('page'), 1, 10000, 1);
+    const perPage = inteiroNaFaixa(searchParams.get('per_page'), 1, 50, 20);
     const offset = (page - 1) * perPage;
 
     // Concurso
@@ -116,8 +131,9 @@ export async function GET(req: NextRequest) {
     const { data: items, count, error } = await query.range(offset, offset + perPage - 1);
 
     if (error) {
+      console.error('GET /api/admin/questoes DB error:', error);
       return NextResponse.json(
-        { success: false, error: error.message },
+        { success: false, error: 'Erro ao consultar questões.' },
         { status: 500 }
       );
     }
@@ -136,8 +152,9 @@ export async function GET(req: NextRequest) {
       },
     });
   } catch (err: any) {
+    console.error('GET /api/admin/questoes error:', err);
     return NextResponse.json(
-      { success: false, error: err.message || 'Erro interno no servidor.' },
+      { success: false, error: 'Erro interno no servidor.' },
       { status: 500 }
     );
   }
@@ -209,7 +226,10 @@ export async function PATCH(req: NextRequest) {
     }
 
     if (typeof body.dificuldade === 'string') {
-      dadosAtualizacao.dificuldade = body.dificuldade.trim().toLowerCase();
+      const dif = body.dificuldade.trim().toLowerCase();
+      if (['facil', 'medio', 'dificil'].includes(dif)) {
+        dadosAtualizacao.dificuldade = dif;
+      }
     }
 
     if (body.texto_base !== undefined) {
@@ -224,6 +244,36 @@ export async function PATCH(req: NextRequest) {
         typeof body.figura_descricao === 'string' && body.figura_descricao.trim().length > 0
           ? body.figura_descricao.trim()
           : null;
+    }
+
+    if (body.figura_url !== undefined) {
+      if (body.figura_url === null || body.figura_url === '') {
+        dadosAtualizacao.figura_url = null;
+      } else {
+        const v = validarMidiaUrl(body.figura_url);
+        if (!v.ok) {
+          return NextResponse.json(
+            { success: false, error: v.erro || 'URL de imagem inválida.' },
+            { status: 400 }
+          );
+        }
+        dadosAtualizacao.figura_url = String(body.figura_url).trim();
+      }
+    }
+
+    if (body.figura_svg !== undefined) {
+      const svgBruto = typeof body.figura_svg === 'string' ? body.figura_svg.trim() : '';
+      if (svgBruto) {
+        if (svgContemAmeaca(svgBruto)) {
+          return NextResponse.json(
+            { success: false, error: 'SVG rejeitado: contém script, evento inline ou recurso externo.' },
+            { status: 400 }
+          );
+        }
+        dadosAtualizacao.figura_svg = sanitizarSvg(svgBruto);
+      } else {
+        dadosAtualizacao.figura_svg = null;
+      }
     }
 
     if (Object.keys(dadosAtualizacao).length === 0) {
@@ -251,18 +301,22 @@ export async function PATCH(req: NextRequest) {
       .single();
 
     if (error) {
+      console.error('PATCH /api/admin/questoes DB error:', error);
       return NextResponse.json(
-        { success: false, error: error.message },
+        { success: false, error: 'Erro ao atualizar questão.' },
         { status: 500 }
       );
     }
 
-    // Log de auditoria opcional
+    // Invalida caches dependentes + grava auditoria na tabela oficial `admin_audit_log`
+    limparCacheDiagnostico(data?.concurso_id);
+    limparCacheDistribuicao(data?.concurso_id);
     try {
-      await supabase.from('audit_logs').insert({
-        user_id: admin.id,
+      await supabase.from('admin_audit_log').insert({
+        admin_id: admin.id,
         acao: 'editar_questao',
-        entidade_afetada: `questao:${id}`,
+        entidade_afetada: 'questoes',
+        entidade_id: id,
         detalhes: { campos: Object.keys(dadosAtualizacao) },
       });
     } catch {}
@@ -273,8 +327,9 @@ export async function PATCH(req: NextRequest) {
       mensagem: 'Questão atualizada com sucesso.',
     });
   } catch (err: any) {
+    console.error('PATCH /api/admin/questoes error:', err);
     return NextResponse.json(
-      { success: false, error: err.message || 'Erro ao atualizar questão.' },
+      { success: false, error: 'Erro ao atualizar questão.' },
       { status: 500 }
     );
   }
@@ -356,13 +411,33 @@ export async function POST(req: NextRequest) {
       ? body.figura_descricao.trim()
       : null;
 
-    const figuraSvg = typeof body.figura_svg === 'string' && body.figura_svg.trim().length > 0
+    const figuraSvgBruto = typeof body.figura_svg === 'string' && body.figura_svg.trim().length > 0
       ? body.figura_svg.trim()
       : null;
 
+    if (figuraSvgBruto && svgContemAmeaca(figuraSvgBruto)) {
+      return NextResponse.json(
+        { success: false, error: 'SVG rejeitado: contém script, evento inline ou recurso externo.' },
+        { status: 400 }
+      );
+    }
+    const figuraSvg = figuraSvgBruto ? sanitizarSvg(figuraSvgBruto) : null;
+
+    let figuraUrl: string | null = null;
+    if (typeof body.figura_url === 'string' && body.figura_url.trim().length > 0) {
+      const vUrl = validarMidiaUrl(body.figura_url.trim());
+      if (!vUrl.ok) {
+        return NextResponse.json(
+          { success: false, error: vUrl.erro || 'URL da figura inválida.' },
+          { status: 400 }
+        );
+      }
+      figuraUrl = body.figura_url.trim();
+    }
+
     const supabase = createServerSupabaseClient();
 
-    const novaQuestao = {
+    const novaQuestao: Record<string, any> = {
       concurso_id: concursoId,
       materia_id: materiaId,
       assunto_id: assuntoId,
@@ -376,6 +451,7 @@ export async function POST(req: NextRequest) {
       texto_base: textoBase,
       figura_descricao: figuraDescricao,
       figura_svg: figuraSvg,
+      ...(figuraUrl ? { figura_url: figuraUrl } : {}),
       anulada: Boolean(body.anulada),
       vezes_respondida: 0,
       vezes_acertada: 0,
@@ -399,11 +475,15 @@ export async function POST(req: NextRequest) {
       .single();
 
     if (error) {
+      console.error('POST /api/admin/questoes DB error:', error);
       return NextResponse.json(
-        { success: false, error: error.message },
+        { success: false, error: 'Erro ao cadastrar questão.' },
         { status: 500 }
       );
     }
+
+    limparCacheDiagnostico(concursoId);
+    limparCacheDistribuicao(concursoId);
 
     // Log de auditoria
     try {

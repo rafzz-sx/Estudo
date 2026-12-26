@@ -26,10 +26,20 @@ function parseDuracaoParaSegundos(texto: string): number {
   return partes[0] || 0;
 }
 
+const CACHE_YT_TTL_MS = 5 * 60 * 1000;
+const cacheYouTube = new Map<string, { expiraEm: number; itens: YouTubeSearchResult[] }>();
+
 /**
- * Busca no YouTube por termo e retorna os resultados com metadados.
+ * Busca no YouTube por termo e retorna os resultados com metadados (com cache 5min e timeout 8s).
  */
 export async function pesquisarNoYouTube(termo: string, limite = 10): Promise<YouTubeSearchResult[]> {
+  const chave = `${termo.toLowerCase().trim()}:${limite}`;
+  const agora = Date.now();
+  const emCache = cacheYouTube.get(chave);
+  if (emCache && emCache.expiraEm > agora) {
+    return emCache.itens;
+  }
+
   const ytUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(termo)}`;
   const response = await fetch(ytUrl, {
     headers: {
@@ -37,6 +47,7 @@ export async function pesquisarNoYouTube(termo: string, limite = 10): Promise<Yo
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
       'Accept-Language': 'pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7',
     },
+    signal: AbortSignal.timeout(8000),
   });
 
   if (!response.ok) return [];
@@ -85,6 +96,12 @@ export async function pesquisarNoYouTube(termo: string, limite = 10): Promise<Yo
       if (resultados.length >= limite) break;
     }
 
+    if (cacheYouTube.size > 300) {
+      for (const [k, v] of cacheYouTube) {
+        if (v.expiraEm <= agora) cacheYouTube.delete(k);
+      }
+    }
+    cacheYouTube.set(chave, { expiraEm: agora + CACHE_YT_TTL_MS, itens: resultados });
     return resultados;
   } catch (err) {
     console.warn('Erro ao parsear dados do YouTube:', err);

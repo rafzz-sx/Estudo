@@ -92,10 +92,18 @@ export async function POST(req: NextRequest) {
         ? body.concurso_alvo.trim().toUpperCase()
         : null;
 
-    const linkAcao =
+    const linkBruto =
       typeof body?.link_acao === 'string' && body.link_acao.trim().length > 0
-        ? body.link_acao.trim()
+        ? body.link_acao.trim().slice(0, 2048)
         : null;
+
+    if (linkBruto && !/^(https:\/\/|\/[^/\\])/.test(linkBruto)) {
+      return NextResponse.json(
+        { success: false, error: 'Link de ação inválido. Use caminho relativo (/...) ou https://.' },
+        { status: 400 }
+      );
+    }
+    const linkAcao = linkBruto;
 
     const textoBotao =
       typeof body?.texto_botao === 'string' && body.texto_botao.trim().length > 0
@@ -116,19 +124,25 @@ export async function POST(req: NextRequest) {
       const { data: concData } = await supabase
         .from('concursos')
         .select('id')
-        .ilike('sigla', concursoAlvo)
+        .ilike('sigla', concursoAlvo.replace(/[\\%_]/g, '\\$&'))
+        .limit(1)
         .maybeSingle();
 
-      if (concData) {
-        const favs = await lerTudo<{ user_id: string }>(() =>
-          supabase
-            .from('user_concurso_favoritos')
-            .select('user_id')
-            .eq('concurso_id', concData.id)
+      if (!concData) {
+        return NextResponse.json(
+          { success: false, error: `Concurso "${concursoAlvo}" não encontrado.` },
+          { status: 404 }
         );
-        const setFavs = new Set(favs.map((f) => f.user_id));
-        destinatarios = todosAtivos.filter((u) => setFavs.has(u.id));
       }
+
+      const favs = await lerTudo<{ user_id: string }>(() =>
+        supabase
+          .from('user_concurso_favoritos')
+          .select('user_id')
+          .eq('concurso_id', concData.id)
+      );
+      const setFavs = new Set(favs.map((f) => f.user_id));
+      destinatarios = todosAtivos.filter((u) => setFavs.has(u.id));
     }
 
     const { data: aviso, error: avisoErr } = await supabase

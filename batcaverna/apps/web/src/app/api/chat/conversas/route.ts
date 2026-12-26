@@ -186,7 +186,13 @@ export async function POST(req: NextRequest) {
     const user = await getUserFromRequest(req);
     if (!user) return NextResponse.json({ success: false, error: 'Não autorizado' }, { status: 401 });
 
-    const { target_user_id } = await req.json();
+    const body = await req.json().catch(() => ({}));
+    const target_user_id =
+      typeof body?.target_user_id === 'string' &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.target_user_id)
+        ? body.target_user_id
+        : null;
+
     if (!target_user_id || target_user_id === user.id) {
       return NextResponse.json({ success: false, error: 'Usuário de destino inválido' }, { status: 400 });
     }
@@ -211,7 +217,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 2. Ordenar IDs
+    // 2. Ordenar IDs e buscar apenas conversa direta (nunca colidir com grupos)
     const [u1, u2] = [user.id, target_user_id].sort();
 
     const { data: existing } = await supabase
@@ -219,9 +225,14 @@ export async function POST(req: NextRequest) {
       .select('*')
       .eq('user_id_a', u1)
       .eq('user_id_b', u2)
+      .neq('tipo', 'grupo')
       .maybeSingle();
 
     if (existing) {
+      // Se a conversa antiga perdeu o vínculo após desfazer e refazer amizade, restaura amizade_id
+      if (!existing.amizade_id) {
+        await supabase.from('conversas').update({ amizade_id: amizade.id }).eq('id', existing.id);
+      }
       return NextResponse.json({ success: true, data: existing });
     }
 
@@ -231,6 +242,7 @@ export async function POST(req: NextRequest) {
         amizade_id: amizade.id,
         user_id_a: u1,
         user_id_b: u2,
+        tipo: 'direta',
       })
       .select('*')
       .single();

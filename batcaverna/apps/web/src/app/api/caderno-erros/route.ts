@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase';
 import { getAuthUserFromRequest } from '@/lib/auth';
+import { uuidOuNulo } from '@/lib/seguranca';
 
 /**
  * GET /api/caderno-erros
@@ -124,7 +125,28 @@ export async function GET(req: NextRequest) {
 
     // ─── Questões ────────────────────────────────────────────
     const questoes: any[] = [];
+    let suportaFiguraUrl = true;
     for (let i = 0; i < visiveis.length; i += 200) {
+      const fatia = visiveis.slice(i, i + 200);
+      if (suportaFiguraUrl) {
+        const res = await supabase
+          .from('questoes')
+          .select(
+            `id, texto_base, enunciado, alternativas, resposta_correta, explicacao,
+             explicacao_alternativas, resolucao_passos, figura_descricao,
+             figura_svg, figura_url, ano, dificuldade, precisa_resolucao,
+             concursos (sigla, emoji, cor_tema),
+             materias (id, nome, icone_emoji),
+             assuntos (id, nome)`
+          )
+          .in('id', fatia);
+        if (res.error && res.error.code === '42703') {
+          suportaFiguraUrl = false;
+        } else {
+          if (res.data) questoes.push(...res.data);
+          continue;
+        }
+      }
       const { data } = await supabase
         .from('questoes')
         .select(
@@ -135,7 +157,7 @@ export async function GET(req: NextRequest) {
            materias (id, nome, icone_emoji),
            assuntos (id, nome)`
         )
-        .in('id', visiveis.slice(i, i + 200));
+        .in('id', fatia);
       if (data) questoes.push(...data);
     }
 
@@ -295,9 +317,11 @@ export async function GET(req: NextRequest) {
       )
       .slice(0, 8);
 
-    // Taxa de recuperação: das que errou algum dia, quantas já acertou depois
+    // Taxa de recuperação: das que errou algum dia, quantas já acertou depois.
+    // Desconsidera acertos de "Chute Consciente" (erros === 0) para nunca gerar valor negativo.
     const totalJaErradas = [...ultima.values()].filter((v) => v.erros > 0).length;
-    const recuperadas = totalJaErradas - idsErradas.length;
+    const aindaErradas = [...ultima.values()].filter((v) => !v.correta).length;
+    const recuperadas = Math.max(0, totalJaErradas - aindaErradas);
 
     return NextResponse.json({
       success: true,
@@ -347,10 +371,10 @@ export async function PATCH(req: NextRequest) {
     }
 
     const body = await req.json().catch(() => ({}));
-    const questaoId = String(body?.questao_id ?? '');
+    const questaoId = uuidOuNulo(body?.questao_id);
     if (!questaoId) {
       return NextResponse.json(
-        { success: false, error: 'Informe a questão.' },
+        { success: false, error: 'Informe uma questão válida.' },
         { status: 400 }
       );
     }

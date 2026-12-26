@@ -179,35 +179,38 @@ async function calcularDistribuicao(
   }
 
   // ─── 2. Quantas questões existem por matéria ──────────────
-  let qQuery = supabase
-    .from('questoes')
-    .select('materia_id, dia_prova')
-    .eq('concurso_id', concursoId)
-    .eq('ativa', true);
+  // Constrói a query DENTRO do callback de lerTudo para que cada página `.range()` comece limpa.
+  // Filtra `dia_prova` em JS para suportar tanto bancos com `dia_prova INTEGER` (1/2)
+  // quanto bancos legados com `dia_prova VARCHAR` ("1º dia"/"2º dia") sem erro 42883.
+  const questoes = await lerTudo<{ materia_id: string | null; dia_prova: string | number | null }>(() =>
+    supabase
+      .from('questoes')
+      .select('materia_id, dia_prova')
+      .eq('concurso_id', concursoId)
+      .eq('ativa', true)
+      .or('anulada.is.null,anulada.eq.false')
+  );
 
-  if (opcoes?.diaProvaNumero != null) {
-    qQuery = qQuery.eq('dia_prova', opcoes.diaProvaNumero);
-  }
-
-  const questoes = await lerTudo<{ materia_id: string | null; dia_prova: number | null }>(() => qQuery);
+  const correspondeDia = (val: string | number | null | undefined, alvo: number): boolean => {
+    if (val === null || val === undefined) return false;
+    if (typeof val === 'number') return val === alvo;
+    const s = String(val).trim();
+    return Boolean(s && new RegExp(`(?:^|\\D)${alvo}(?:\\D|$)`).test(s));
+  };
 
   const disponiveis = new Map<string, number>();
   for (const q of questoes) {
     if (!q.materia_id) continue;
+    if (opcoes?.diaProvaNumero != null && !correspondeDia(q.dia_prova, opcoes.diaProvaNumero)) {
+      continue;
+    }
     disponiveis.set(q.materia_id, (disponiveis.get(q.materia_id) ?? 0) + 1);
   }
 
   // Fallback: se filtragem por dia_prova não retornou nada (ex: banco sem dia_prova preenchido),
-  // lê todas as ativas do concurso
+  // usa todas as ativas do concurso já carregadas em `questoes` (sem segunda ida ao banco!).
   if (disponiveis.size === 0 && opcoes?.diaProvaNumero != null) {
-    const todasQuestoes = await lerTudo<LinhaQuestao>(() =>
-      supabase
-        .from('questoes')
-        .select('materia_id')
-        .eq('concurso_id', concursoId)
-        .eq('ativa', true)
-    );
-    for (const q of todasQuestoes) {
+    for (const q of questoes) {
       if (!q.materia_id) continue;
       disponiveis.set(q.materia_id, (disponiveis.get(q.materia_id) ?? 0) + 1);
     }

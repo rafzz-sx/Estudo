@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { create } from "zustand";
 import { fetchWithAuth } from "@/stores/auth-store";
 
 interface NotificacaoItem {
@@ -15,6 +16,86 @@ interface NotificacaoItem {
   criada_em: string;
 }
 
+// ─── Store Singleton de Notificações ─────────────────────────
+// AppShell monta NotificationCenter 2x (sidebar desktop + topbar mobile).
+// Centralizar estado + polling garante 1 único fetch, 1 único timer e zero
+// notificações nativas duplicadas do SO.
+interface NotificacoesStore {
+  notificacoes: NotificacaoItem[];
+  naoLidas: number;
+  carregar: () => Promise<void>;
+  setNotificacoes: (updater: (prev: NotificacaoItem[]) => NotificacaoItem[]) => void;
+  setNaoLidas: (updater: number | ((prev: number) => number)) => void;
+}
+
+const notificadosIdsGlobal = new Set<string>();
+let jaCarregouGlobal = false;
+let fetchEmAndamento: Promise<void> | null = null;
+let instanciasMontadas = 0;
+let pollingIntervalId: ReturnType<typeof setInterval> | null = null;
+let listenersRegistrados = false;
+
+const useNotificacoesStore = create<NotificacoesStore>((set) => ({
+  notificacoes: [],
+  naoLidas: 0,
+  setNotificacoes: (updater) => set((s) => ({ notificacoes: updater(s.notificacoes) })),
+  setNaoLidas: (updater) =>
+    set((s) => ({ naoLidas: typeof updater === "function" ? updater(s.naoLidas) : updater })),
+  carregar: async () => {
+    if (fetchEmAndamento) return fetchEmAndamento;
+    fetchEmAndamento = (async () => {
+      try {
+        const res = await fetchWithAuth("/api/usuarios/me/notificacoes");
+        if (res.ok) {
+          const json = await res.json();
+          if (json.success && json.data) {
+            const lista: NotificacaoItem[] = json.data.notificacoes || [];
+            set({
+              notificacoes: lista,
+              naoLidas: json.data.nao_lidas || 0,
+            });
+
+            if (
+              jaCarregouGlobal &&
+              typeof window !== "undefined" &&
+              "Notification" in window &&
+              Notification.permission === "granted"
+            ) {
+              const novas = lista.filter((n) => !n.lida && !notificadosIdsGlobal.has(n.id));
+              for (const n of novas.slice(0, 3)) {
+                try {
+                  new Notification(n.titulo, {
+                    body: n.mensagem,
+                    icon: "/favicon.ico",
+                  });
+                } catch {}
+              }
+            }
+
+            lista.forEach((n) => notificadosIdsGlobal.add(n.id));
+            jaCarregouGlobal = true;
+          }
+        }
+      } catch {
+        // Silencioso em caso de offline
+      } finally {
+        fetchEmAndamento = null;
+      }
+    })();
+    return fetchEmAndamento;
+  },
+}));
+
+const aoVoltarGlobal = () => {
+  if (document.visibilityState === "visible") {
+    useNotificacoesStore.getState().carregar();
+  }
+};
+
+const aoAtualizarXpGlobal = () => {
+  useNotificacoesStore.getState().carregar();
+};
+
 interface Props {
   align?: "left" | "right" | "auto";
 }
@@ -22,13 +103,13 @@ interface Props {
 export function NotificationCenter({ align = "auto" }: Props) {
   const router = useRouter();
   const [aberto, setAberto] = useState(false);
-  const [notificacoes, setNotificacoes] = useState<NotificacaoItem[]>([]);
-  const [naoLidas, setNaoLidas] = useState(0);
+  const notificacoes = useNotificacoesStore((s) => s.notificacoes);
+  const naoLidas = useNotificacoesStore((s) => s.naoLidas);
+  const setNotificacoes = useNotificacoesStore((s) => s.setNotificacoes);
+  const setNaoLidas = useNotificacoesStore((s) => s.setNaoLidas);
   const [permissaoNotif, setPermissaoNotif] = useState<string>("default");
 
   const dropdownRef = useRef<HTMLDivElement>(null);
-  const notificadosIdsRef = useRef<Set<string>>(new Set());
-  const jaCarregouPrimeiraVezRef = useRef(false);
 
   useEffect(() => {
     if (typeof window !== "undefined" && "Notification" in window) {
@@ -36,59 +117,33 @@ export function NotificationCenter({ align = "auto" }: Props) {
     }
   }, []);
 
-  const carregarNotificacoes = async () => {
-    try {
-      const res = await fetchWithAuth("/api/usuarios/me/notificacoes");
-      if (res.ok) {
-        const json = await res.json();
-        if (json.success && json.data) {
-          const lista: NotificacaoItem[] = json.data.notificacoes || [];
-          setNotificacoes(lista);
-          setNaoLidas(json.data.nao_lidas || 0);
-
-          // Disparar notificação nativa do sistema operacional (Windows/Mac/Android)
-          if (jaCarregouPrimeiraVezRef.current && typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted") {
-            const novas = lista.filter((n) => !n.lida && !notificadosIdsRef.current.has(n.id));
-            for (const n of novas.slice(0, 3)) {
-              try {
-                new Notification(n.titulo, {
-                  body: n.mensagem,
-                  icon: "/favicon.ico",
-                });
-              } catch {}
-            }
-          }
-
-          lista.forEach((n) => notificadosIdsRef.current.add(n.id));
-          jaCarregouPrimeiraVezRef.current = true;
-        }
-      }
-    } catch (e) {
-      // Silencioso em caso de offline
-    }
-  };
-
   useEffect(() => {
-    carregarNotificacoes();
-
-    // Aba escondida não consulta. O chat e o cronômetro de estudo já aplicam
-    // esta regra; o sino ficara de fora e consultava a cada 30 s para sempre —
-    // 2.880 requisições por dia por aluno com a aba aberta em segundo plano.
-    // E como o AppShell agora é montado uma vez para toda a área logada, o
-    // intervalo vive enquanto a sessão durar.
-    const interval = setInterval(() => {
-      if (document.visibilityState === "visible") carregarNotificacoes();
-    }, 30000);
-
-    // Ao voltar para a aba, atualiza na hora em vez de esperar o próximo ciclo.
-    const aoVoltar = () => {
-      if (document.visibilityState === "visible") carregarNotificacoes();
-    };
-    document.addEventListener("visibilitychange", aoVoltar);
+    instanciasMontadas += 1;
+    if (!listenersRegistrados) {
+      listenersRegistrados = true;
+      useNotificacoesStore.getState().carregar();
+      pollingIntervalId = setInterval(() => {
+        if (document.visibilityState === "visible") {
+          useNotificacoesStore.getState().carregar();
+        }
+      }, 45000);
+      document.addEventListener("visibilitychange", aoVoltarGlobal);
+      window.addEventListener("batcaverna_xp_ganho" as any, aoAtualizarXpGlobal);
+      window.addEventListener("batcaverna_level_up" as any, aoAtualizarXpGlobal);
+    }
 
     return () => {
-      clearInterval(interval);
-      document.removeEventListener("visibilitychange", aoVoltar);
+      instanciasMontadas = Math.max(0, instanciasMontadas - 1);
+      if (instanciasMontadas === 0 && listenersRegistrados) {
+        listenersRegistrados = false;
+        if (pollingIntervalId) {
+          clearInterval(pollingIntervalId);
+          pollingIntervalId = null;
+        }
+        document.removeEventListener("visibilitychange", aoVoltarGlobal);
+        window.removeEventListener("batcaverna_xp_ganho" as any, aoAtualizarXpGlobal);
+        window.removeEventListener("batcaverna_level_up" as any, aoAtualizarXpGlobal);
+      }
     };
   }, []);
 
@@ -101,21 +156,6 @@ export function NotificationCenter({ align = "auto" }: Props) {
     };
     document.addEventListener("mousedown", handleClickFora);
     return () => document.removeEventListener("mousedown", handleClickFora);
-  }, []);
-
-  // Ao ganhar XP ou subir de nível, atualiza a lista de notificações no sino
-  useEffect(() => {
-    const handleAtualizacao = () => {
-      carregarNotificacoes();
-    };
-
-    window.addEventListener("batcaverna_xp_ganho" as any, handleAtualizacao);
-    window.addEventListener("batcaverna_level_up" as any, handleAtualizacao);
-
-    return () => {
-      window.removeEventListener("batcaverna_xp_ganho" as any, handleAtualizacao);
-      window.removeEventListener("batcaverna_level_up" as any, handleAtualizacao);
-    };
   }, []);
 
   const handleMarcarTodasLidas = async () => {
@@ -148,7 +188,7 @@ export function NotificationCenter({ align = "auto" }: Props) {
   };
 
   const handleLimparTudo = async () => {
-    setNotificacoes([]);
+    setNotificacoes(() => []);
     setNaoLidas(0);
     try {
       await fetchWithAuth("/api/usuarios/me/notificacoes?tudo=1", {

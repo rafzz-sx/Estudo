@@ -3,11 +3,12 @@ import { createServerSupabaseClient } from '@/lib/supabase';
 import { getAuthUserFromRequest } from '@/lib/auth';
 import {
   validarMidiaUrl,
-  aplicarLimite,
+  aplicarLimiteAsync,
   limparTexto,
   MAX_AVATAR_BYTES,
   MAX_BANNER_BYTES,
 } from '@/lib/seguranca';
+import { isValidApelido } from '@/lib/validators';
 import { calcularNivel } from '@batcaverna/utils';
 
 async function getUserFromRequest(req: NextRequest): Promise<string | null> {
@@ -38,29 +39,42 @@ export async function GET(req: NextRequest) {
 
     const completo = new URL(req.url).searchParams.get('completo') === '1';
 
-    // 1. Dados do usuário
-    const { data: userRaw, error: uErr } = await supabase
-      .from('users')
-      .select(`
+    // 1. Buscar usuário e matéria mais estudada EM PARALELO.
+    // Só seleciona `banner_url` do Postgres quando `?completo=1` (evita trafegar até 16MB base64 à toa!).
+    const colunasUsuario = `
         id, nome, apelido, email, email_verified,
-        avatar_url, banner_url, banner_tipo, bio,
+        avatar_url, ${completo ? 'banner_url,' : ''} banner_tipo, bio,
         data_nascimento, role, xp_total, nivel_atual,
         maior_combo_pessoal, combo_atual, combo_atualizado_em,
         streak_dias, maior_streak, ultimo_dia_estudado, criado_em,
         total_questoes_respondidas, total_acertos,
-        tempo_estudo_total_segundos, ultimo_login_em, sessao_expira_em
-      `)
-      .eq('id', userId)
-      .single();
+        tempo_estudo_total_segundos, ultimo_login_em, sessao_expira_em,
+        ativo, suspenso_ate
+      `;
+
+    const [userRes, statsMateriaRes] = await Promise.all([
+      supabase.from('users').select(colunasUsuario).eq('id', userId).single(),
+      supabase
+        .from('user_materia_stats')
+        .select('questoes_respondidas, acertos, materias (nome, icone_emoji)')
+        .eq('user_id', userId)
+        .order('questoes_respondidas', { ascending: false })
+        .limit(1),
+    ]);
+
+    const { data: userRaw, error: uErr } = userRes;
+    const statsMateria = statsMateriaRes.data;
 
     if (uErr || !userRaw) {
       return NextResponse.json({ success: false, error: 'Usuário não encontrado' }, { status: 404 });
     }
 
     const user = userRaw as any;
-    if (!completo) {
-      delete user.banner_url;
+    if (user.ativo === false || (user.suspenso_ate && new Date(user.suspenso_ate) > new Date())) {
+      return NextResponse.json({ success: false, error: 'Conta desativada ou suspensa.' }, { status: 403 });
     }
+    delete user.ativo;
+    delete user.suspenso_ate;
 
     // 2. Calcular nível exato e progresso de XP
     const nivelCalculado = calcularNivel(user.xp_total || 0);
@@ -119,14 +133,7 @@ export async function GET(req: NextRequest) {
         ? Number(((acertos / totalQuestoes) * 100).toFixed(1))
         : 0;
 
-    // 5. Matéria mais estudada — alimenta o mini-perfil
-    const { data: statsMateria } = await supabase
-      .from('user_materia_stats')
-      .select('questoes_respondidas, acertos, materias (nome, icone_emoji)')
-      .eq('user_id', userId)
-      .order('questoes_respondidas', { ascending: false })
-      .limit(1);
-
+    // 5. Matéria mais estudada — já carregada em paralelo acima
     const materiaTop = statsMateria?.[0]
       ? {
           nome: (statsMateria[0] as any).materias?.nome ?? null,
@@ -159,11 +166,11 @@ export async function PATCH(req: NextRequest) {
     const userId = await getUserFromRequest(req);
     if (!userId) return NextResponse.json({ success: false, error: 'Não autorizado' }, { status: 401 });
 
-    // Rate limiting: máximo 30 atualizações de perfil por minuto por IP
-    const bloqueio = aplicarLimite(req, 'patch-perfil', 30, 60);
+    // Rate limiting distribuído: máximo 30 atualizações de perfil por minuto
+    const bloqueio = await aplicarLimiteAsync(req, 'patch-perfil', 30, 60, userId);
     if (bloqueio) return bloqueio;
 
-    const body = await req.json();
+    const body = await req.json().catch(() => ({}));
     const { nome, apelido, bio, banner_url, banner_tipo, avatar_url } = body;
 
     const supabase = createServerSupabaseClient();
@@ -243,18 +250,24 @@ export async function PATCH(req: NextRequest) {
     }
 
     // 2. Se for trocar o apelido:
-    if (apelido && apelido.trim() !== currentUser.apelido) {
+    if (typeof apelido === 'string' && apelido.trim() !== currentUser.apelido) {
       const novoApelido = apelido.trim();
-      if (novoApelido.length < 3 || novoApelido.length > 20) {
-        return NextResponse.json({ success: false, error: 'Apelido deve ter entre 3 e 20 caracteres' }, { status: 400 });
+      const checkApelido = isValidApelido(novoApelido);
+      if (!checkApelido.valid) {
+        return NextResponse.json(
+          { success: false, error: checkApelido.error || 'Apelido inválido' },
+          { status: 400 }
+        );
       }
 
-      // Verificar se já existe outro usuário com esse apelido
+      // Escapa curingas do LIKE (_, %) para checagem case-insensitive exata
+      const apelidoEscapado = novoApelido.replace(/[\\%_]/g, '\\$&');
       const { data: exist } = await supabase
         .from('users')
         .select('id')
-        .eq('apelido', novoApelido)
+        .ilike('apelido', apelidoEscapado)
         .neq('id', userId)
+        .limit(1)
         .maybeSingle();
 
       if (exist) {

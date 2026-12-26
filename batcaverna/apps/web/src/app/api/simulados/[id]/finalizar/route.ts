@@ -4,6 +4,7 @@ import { getAuthUserFromRequest } from '@/lib/auth';
 import { calcularNivel } from '@batcaverna/utils';
 import { conferirBadges, avaliarStreak } from '@/lib/gamificacao';
 import { REFERENCIA_APROVACAO } from '@/lib/distribuicao-prova';
+import { aplicarLimiteAsync, inteiroNaFaixa, uuidOuNulo } from '@/lib/seguranca';
 import {
   calcularTRIEnem,
   type ItemTRI,
@@ -13,19 +14,13 @@ import {
 /**
  * POST /api/simulados/[id]/finalizar
  * Body: { respostas: { "<questao_id>": "B", ... }, tempo_gasto_segundos?: number }
- *
- * Corrige o simulado e consolida todo o desempenho (por matéria, por dificuldade,
- * histórico do usuário, XP e streak).
- *
- * Todas essas métricas de desempenho SÓ são calculadas e reveladas agora,
- * após o término oficial da prova.
  */
 export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { id: simuladoId } = await params;
+    const { id: idBruto } = await params;
 
     const user = await getAuthUserFromRequest(req);
     if (!user) {
@@ -35,9 +30,23 @@ export async function POST(
       );
     }
 
+    const bloqueio = await aplicarLimiteAsync(req, 'simulado-finalizar', 10, 300, user.id);
+    if (bloqueio) return bloqueio;
+
+    const simuladoId = uuidOuNulo(idBruto);
+    if (!simuladoId) {
+      return NextResponse.json(
+        { success: false, error: 'Simulado não encontrado' },
+        { status: 404 }
+      );
+    }
+
     const body = await req.json().catch(() => ({}));
-    const respostas: Record<string, string> = body?.respostas ?? {};
-    const tempoGasto = Math.max(0, Number(body?.tempo_gasto_segundos) || 0);
+    const respostasBrutas: Record<string, unknown> =
+      body?.respostas && typeof body.respostas === 'object' && !Array.isArray(body.respostas)
+        ? body.respostas
+        : {};
+    const tempoGasto = inteiroNaFaixa(body?.tempo_gasto_segundos, 0, 28800, 0);
 
     const supabase = createServerSupabaseClient();
 
@@ -58,19 +67,61 @@ export async function POST(
     if (simulado.finalizado_em) {
       return NextResponse.json(
         { success: false, error: 'Este simulado já foi finalizado.' },
-        { status: 400 }
+        { status: 409 }
       );
     }
 
-    // ─── Gabarito oficial (só aqui ele é lido) ───────────────
-    const { data: gabarito } = await supabase
-      .from('questoes')
-      .select(
-        `id, resposta_correta, explicacao, resolucao_passos, figura_descricao, texto_base,
-         materia_id, concurso_id, enunciado, dificuldade,
-         materias (id, nome, icone_emoji)`
-      )
-      .in('id', simulado.questoes_ids);
+    // Sanitiza respostas: aceita apenas IDs pertencentes ao simulado e letras A-E
+    const idsPermitidos = new Set<string>(simulado.questoes_ids ?? []);
+    const respostas: Record<string, string> = {};
+    for (const [qId, valor] of Object.entries(respostasBrutas)) {
+      if (!idsPermitidos.has(qId) || typeof valor !== 'string') continue;
+      const letra = valor.trim().toUpperCase();
+      if (/^[A-E]$/.test(letra)) {
+        respostas[qId] = letra;
+      }
+    }
+
+    // ─── Gabarito oficial + dados do usuário EM PARALELO ────────
+    const [gabaritoInicial, userRes] = await Promise.all([
+      supabase
+        .from('questoes')
+        .select(
+          `id, resposta_correta, anulada, explicacao, resolucao_passos,
+           figura_descricao, figura_svg, figura_url, texto_base, alternativas,
+           materia_id, concurso_id, enunciado, dificuldade,
+           materias (id, nome, icone_emoji)`
+        )
+        .in('id', simulado.questoes_ids),
+      supabase
+        .from('users')
+        .select(
+          `xp_total, total_questoes_respondidas, total_acertos, streak_dias,
+           maior_streak, ultimo_dia_estudado, maior_combo_pessoal,
+           escudos_streak, escudo_recarregado_em, escudos_usados_total,
+           tempo_estudo_total_segundos`
+        )
+        .eq('id', user.id)
+        .single(),
+    ]);
+
+    let gabarito: any[] | null = gabaritoInicial.data;
+    if (
+      gabaritoInicial.error &&
+      (gabaritoInicial.error.code === '42703' ||
+        gabaritoInicial.error.message?.includes('figura_url'))
+    ) {
+      const retry = await supabase
+        .from('questoes')
+        .select(
+          `id, resposta_correta, anulada, explicacao, resolucao_passos,
+           figura_descricao, figura_svg, texto_base, alternativas,
+           materia_id, concurso_id, enunciado, dificuldade,
+           materias (id, nome, icone_emoji)`
+        )
+        .in('id', simulado.questoes_ids);
+      gabarito = retry.data;
+    }
 
     if (!gabarito) {
       return NextResponse.json(
@@ -81,7 +132,7 @@ export async function POST(
 
     // ─── Correção e Consolidação de Desempenho ──────────────
     const total = simulado.total_questoes || gabarito.length;
-    const tempoPorQuestao = total > 0 ? Math.round(tempoGasto / total) : 0;
+    const tempoPorQuestao = total > 0 ? Math.min(3600, Math.round(tempoGasto / total)) : 0;
 
     let acertos = 0;
     const detalhes = [];
@@ -100,7 +151,10 @@ export async function POST(
 
     for (const q of gabarito) {
       const dada = (respostas[q.id] ?? '').trim().toUpperCase();
-      const correta = !!dada && dada === q.resposta_correta.trim().toUpperCase();
+      const anulada = q.anulada === true;
+      const correta = anulada
+        ? Boolean(dada)
+        : Boolean(dada) && dada === q.resposta_correta.trim().toUpperCase();
       if (correta) acertos++;
 
       const diff = q.dificuldade === 'facil' || q.dificuldade === 'dificil' ? q.dificuldade : 'medio';
@@ -125,17 +179,20 @@ export async function POST(
         questao_id: q.id,
         texto_base: q.texto_base ?? null,
         enunciado: q.enunciado,
+        alternativas: Array.isArray(q.alternativas) ? q.alternativas : [],
         dificuldade: diff,
         materia_nome: mat?.nome ?? null,
         resposta_dada: dada || null,
         resposta_correta: q.resposta_correta,
         correta,
+        anulada,
         explicacao: q.explicacao,
         resolucao_passos: q.resolucao_passos,
         figura_descricao: q.figura_descricao,
+        figura_svg: q.figura_svg ?? null,
+        figura_url: q.figura_url ?? null,
       });
 
-      // Questão respondida vai para histórico do aluno
       if (dada) {
         linhasHistorico.push({
           user_id: user.id,
@@ -150,41 +207,43 @@ export async function POST(
 
     const respondidas = linhasHistorico.length;
     const pontuacao = total > 0 ? Number(((acertos / total) * 100).toFixed(1)) : 0;
-    const xpGanho = acertos * 20 + 50;
+    // Bônus de conclusão (+50 XP) exige ao menos 50% da prova respondida (impede farm de simulado vazio)
+    const bonusConclusao = respondidas >= Math.max(1, Math.ceil(total * 0.5)) ? 50 : 0;
+    const xpGanho = acertos * 20 + bonusConclusao;
 
-    // ─── Persistência ────────────────────────────────────────
-    if (linhasHistorico.length) {
-      await supabase.from('user_questao_respostas').insert(linhasHistorico);
-    }
-
-    await supabase
+    // ─── TRAVA ATÔMICA ANTI-TOCTOU ───────────────────────────
+    // Finaliza o simulado condicionando `finalizado_em IS NULL` ANTES de creditar XP ou histórico.
+    // Requisições paralelas duplicadas recebem 0 linhas e saem com 409.
+    const agoraIso = new Date().toISOString();
+    const { data: finalizadoAgora, error: finErr } = await supabase
       .from('simulados')
       .update({
         acertos,
         pontuacao,
         respostas,
         tempo_gasto_segundos: tempoGasto,
-        finalizado_em: new Date().toISOString(),
+        finalizado_em: agoraIso,
       })
-      .eq('id', simuladoId);
+      .eq('id', simuladoId)
+      .eq('user_id', user.id)
+      .is('finalizado_em', null)
+      .select('id');
 
-    const { data: dadosUser } = await supabase
-      .from('users')
-      .select(
-        `xp_total, total_questoes_respondidas, total_acertos, streak_dias,
-         maior_streak, ultimo_dia_estudado, maior_combo_pessoal,
-         escudos_streak, escudo_recarregado_em, escudos_usados_total,
-         tempo_estudo_total_segundos`
-      )
-      .eq('id', user.id)
-      .single();
+    if (finErr) throw finErr;
+    if (!finalizadoAgora || finalizadoAgora.length === 0) {
+      return NextResponse.json(
+        { success: false, error: 'Este simulado já foi finalizado.' },
+        { status: 409 }
+      );
+    }
 
+    const dadosUser = userRes.data;
     const xpAntes = dadosUser?.xp_total ?? 0;
     const xpDepois = xpAntes + xpGanho;
     const nivelAntes = calcularNivel(xpAntes);
     const nivelDepois = calcularNivel(xpDepois);
 
-    const hoje = new Date().toISOString().slice(0, 10);
+    const hoje = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
     const resStreak = avaliarStreak({
       ultimoDiaEstudado: dadosUser?.ultimo_dia_estudado ?? null,
       hoje,
@@ -194,59 +253,74 @@ export async function POST(
     });
     const streak = resStreak.streak;
 
-    await supabase
-      .from('users')
-      .update({
-        xp_total: xpDepois,
-        nivel_atual: nivelDepois.nivel,
-        total_questoes_respondidas:
-          (dadosUser?.total_questoes_respondidas ?? 0) + respondidas,
-        total_acertos: (dadosUser?.total_acertos ?? 0) + acertos,
-        streak_dias: streak,
-        maior_streak: Math.max(dadosUser?.maior_streak ?? 0, streak),
-        escudos_streak: resStreak.escudos,
-        escudo_recarregado_em: resStreak.recarregado_em,
-        escudos_usados_total:
-          (dadosUser?.escudos_usados_total ?? 0) + (resStreak.usou_escudo ? 1 : 0),
-        ultimo_dia_estudado: hoje,
-      })
-      .eq('id', user.id);
-
-    // Atualiza estatísticas por matéria
-    for (const [materiaId, v] of Object.entries(statsMateriaMap)) {
-      const { data: stat } = await supabase
+    // ─── Persistência em PARALELO + Lote único em user_materia_stats (sem N+1) ─
+    const materiaIds = Object.keys(statsMateriaMap);
+    const pMateriaStatsLote = (async () => {
+      if (materiaIds.length === 0 || !simulado.concurso_id) return;
+      const { data: existentes } = await supabase
         .from('user_materia_stats')
-        .select('questoes_respondidas, acertos, tempo_segundos')
+        .select('materia_id, questoes_respondidas, acertos, tempo_segundos')
         .eq('user_id', user.id)
-        .eq('materia_id', materiaId)
         .eq('concurso_id', simulado.concurso_id)
-        .maybeSingle();
+        .in('materia_id', materiaIds);
 
-      await supabase.from('user_materia_stats').upsert(
-        {
+      const mapaExistente = new Map(
+        (existentes ?? []).map((s: any) => [s.materia_id as string, s])
+      );
+
+      const upsertRows = materiaIds.map((materiaId) => {
+        const v = statsMateriaMap[materiaId];
+        const prev: any = mapaExistente.get(materiaId);
+        return {
           user_id: user.id,
           materia_id: materiaId,
           concurso_id: simulado.concurso_id,
-          questoes_respondidas: (stat?.questoes_respondidas ?? 0) + v.total,
-          acertos: (stat?.acertos ?? 0) + v.acertos,
-          tempo_segundos: (stat?.tempo_segundos ?? 0) + tempoPorQuestao * v.total,
-          atualizado_em: new Date().toISOString(),
-        },
-        { onConflict: 'user_id,materia_id,concurso_id' }
-      );
-    }
+          questoes_respondidas: (prev?.questoes_respondidas ?? 0) + v.total,
+          acertos: (prev?.acertos ?? 0) + v.acertos,
+          tempo_segundos: (prev?.tempo_segundos ?? 0) + tempoPorQuestao * v.total,
+          atualizado_em: agoraIso,
+        };
+      });
 
-    const badgesNovas = await conferirBadges(supabase, user.id, {
-      xp_total: xpDepois,
-      total_questoes_respondidas:
-        (dadosUser?.total_questoes_respondidas ?? 0) + respondidas,
-      maior_combo_pessoal: dadosUser?.maior_combo_pessoal ?? 0,
-      streak_dias: streak,
-      tempo_estudo_total_segundos: dadosUser?.tempo_estudo_total_segundos ?? 0,
-      usou_escudo: false,
-      escudos_restantes: dadosUser?.escudos_streak ?? 0,
-      era_revisao: false,
-    });
+      await supabase
+        .from('user_materia_stats')
+        .upsert(upsertRows, { onConflict: 'user_id,materia_id,concurso_id' });
+    })();
+
+    const [, , , badgesNovas] = await Promise.all([
+      linhasHistorico.length
+        ? supabase.from('user_questao_respostas').insert(linhasHistorico)
+        : Promise.resolve(),
+      supabase
+        .from('users')
+        .update({
+          xp_total: xpDepois,
+          nivel_atual: nivelDepois.nivel,
+          total_questoes_respondidas:
+            (dadosUser?.total_questoes_respondidas ?? 0) + respondidas,
+          total_acertos: (dadosUser?.total_acertos ?? 0) + acertos,
+          streak_dias: streak,
+          maior_streak: Math.max(dadosUser?.maior_streak ?? 0, streak),
+          escudos_streak: resStreak.escudos,
+          escudo_recarregado_em: resStreak.recarregado_em,
+          escudos_usados_total:
+            (dadosUser?.escudos_usados_total ?? 0) + (resStreak.usou_escudo ? 1 : 0),
+          ultimo_dia_estudado: hoje,
+        })
+        .eq('id', user.id),
+      pMateriaStatsLote,
+      conferirBadges(supabase, user.id, {
+        xp_total: xpDepois,
+        total_questoes_respondidas:
+          (dadosUser?.total_questoes_respondidas ?? 0) + respondidas,
+        maior_combo_pessoal: dadosUser?.maior_combo_pessoal ?? 0,
+        streak_dias: streak,
+        tempo_estudo_total_segundos: dadosUser?.tempo_estudo_total_segundos ?? 0,
+        usou_escudo: resStreak.usou_escudo,
+        escudos_restantes: resStreak.escudos,
+        era_revisao: false,
+      }),
+    ]);
 
     const siglaConcurso = (simulado.concursos as any)?.sigla?.toUpperCase();
     const referenciaCorte = siglaConcurso ? REFERENCIA_APROVACAO[siglaConcurso] ?? null : null;
@@ -256,7 +330,10 @@ export async function POST(
     if (siglaConcurso === 'ENEM') {
       const itensTRI: ItemTRI[] = gabarito.map((q) => {
         const dada = (respostas[q.id] ?? '').trim().toUpperCase();
-        const correta = !!dada && dada === q.resposta_correta.trim().toUpperCase();
+        const correta =
+          q.anulada === true
+            ? Boolean(dada)
+            : Boolean(dada) && dada === q.resposta_correta.trim().toUpperCase();
         const diff =
           q.dificuldade === 'facil' || q.dificuldade === 'dificil'
             ? q.dificuldade

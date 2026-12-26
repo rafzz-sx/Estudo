@@ -5,6 +5,7 @@ import Link from "next/link";
 import { MathText } from "@/components/MathText";
 import { ResolucaoGabarito, type PassoResolucao } from "./ResolucaoGabarito";
 import { TextoBaseCard } from "./TextoBaseCard";
+import { tratarTextoBaseEFigura } from "@/lib/questoes-figura";
 
 export interface ItemHistoricoSessao {
   id: string;
@@ -25,6 +26,7 @@ export interface ItemHistoricoSessao {
   resolucao_passos: PassoResolucao[] | null;
   figura_descricao: string | null;
   figura_svg: string | null;
+  figura_url?: string | null;
   precisa_resolucao: boolean;
   alternativas: { letra: string; texto: string }[];
   chutou?: boolean;
@@ -324,32 +326,40 @@ export function BoletimSessaoModal({
                         </div>
 
                         {/* Detalhe Aberto: Gabarito & Resolução Passo a Passo */}
-                        {aberta && (
-                          <div className="border-t border-bat-border/60 p-4 sm:p-5 bg-bat-bg-secondary/30">
-                            {item.texto_base && (
-                              <TextoBaseCard texto={item.texto_base} />
-                            )}
+                        {aberta && (() => {
+                          const { textoBaseFinal, figuraDescricaoFinal } =
+                            tratarTextoBaseEFigura(
+                              item.texto_base,
+                              item.figura_descricao
+                            );
+                          return (
+                            <div className="border-t border-bat-border/60 p-4 sm:p-5 bg-bat-bg-secondary/30">
+                              {textoBaseFinal && (
+                                <TextoBaseCard texto={textoBaseFinal} />
+                              )}
 
-                            <div className="mb-3 text-xs text-bat-text-secondary">
-                              <strong>Enunciado completo:</strong>
-                              <div className="mt-1 rounded-xl bg-bat-bg-card p-3 border border-bat-border/60">
-                                <MathText>{item.enunciado}</MathText>
+                              <div className="mb-3 text-xs text-bat-text-secondary">
+                                <strong>Enunciado completo:</strong>
+                                <div className="mt-1 rounded-xl bg-bat-bg-card p-3 border border-bat-border/60">
+                                  <MathText>{item.enunciado}</MathText>
+                                </div>
                               </div>
-                            </div>
 
-                            <ResolucaoGabarito
-                              respostaCorreta={item.resposta_correta}
-                              explicacao={item.explicacao}
-                              explicacaoAlternativas={item.explicacao_alternativas}
-                              alternativas={item.alternativas}
-                              passos={item.resolucao_passos}
-                              figuraDescricao={item.figura_descricao}
-                              figuraSvg={item.figura_svg}
-                              precisaResolucao={item.precisa_resolucao}
-                              alternativaEscolhida={item.resposta_dada}
-                            />
-                          </div>
-                        )}
+                              <ResolucaoGabarito
+                                respostaCorreta={item.resposta_correta}
+                                explicacao={item.explicacao}
+                                explicacaoAlternativas={item.explicacao_alternativas}
+                                alternativas={item.alternativas}
+                                passos={item.resolucao_passos}
+                                figuraDescricao={figuraDescricaoFinal}
+                                figuraSvg={item.figura_svg}
+                                figuraUrl={item.figura_url}
+                                precisaResolucao={item.precisa_resolucao}
+                                alternativaEscolhida={item.resposta_dada}
+                              />
+                            </div>
+                          );
+                        })()}
                       </div>
                     );
                   })}

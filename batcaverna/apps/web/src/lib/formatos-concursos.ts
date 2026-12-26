@@ -622,23 +622,23 @@ export const FORMATOS_OFICIAIS: Record<string, FormatoConcursoReal> = {
       },
       {
         id: 'dia2',
-        nome: '2º Dia Real (Matemática + História + Geografia + Inglês)',
+        nome: '2º Dia Real (Matemática + Geografia + História + Inglês)',
         questoes: 56,
         minutos: 270,
-        descricao: '56 questões · 4h30min (20 Mat + 12 Hist + 12 Geo + 12 Ing)',
+        descricao: '56 questões · 4h30min (20 Mat + 12 Geo + 12 Hist + 12 Ing)',
         diaProvaNumero: 2,
         materiasPermitidas: [
           'Matemática',
-          'História do Brasil',
+          'Geografia',
           'Geografia do Brasil',
           'História',
-          'Geografia',
+          'História do Brasil',
           'Inglês',
         ],
         pesosFixos: [
           { nome: 'Matemática', peso: 20 },
-          { nome: 'História do Brasil', peso: 12 },
-          { nome: 'Geografia do Brasil', peso: 12 },
+          { nome: 'Geografia', peso: 12 },
+          { nome: 'História', peso: 12 },
           { nome: 'Inglês', peso: 12 },
         ],
         blocos: [
@@ -648,17 +648,17 @@ export const FORMATOS_OFICIAIS: Record<string, FormatoConcursoReal> = {
             disciplinas: [{ nome: 'Matemática', questoes: 20 }],
           },
           {
-            area: 'História do Brasil',
-            questoesTotal: 12,
-            disciplinas: [
-              { nome: 'História', sinonimos: ['História do Brasil', 'História Geral'], questoes: 12 },
-            ],
-          },
-          {
-            area: 'Geografia do Brasil',
+            area: 'Geografia',
             questoesTotal: 12,
             disciplinas: [
               { nome: 'Geografia', sinonimos: ['Geografia do Brasil', 'Geografia Geral'], questoes: 12 },
+            ],
+          },
+          {
+            area: 'História',
+            questoesTotal: 12,
+            disciplinas: [
+              { nome: 'História', sinonimos: ['História do Brasil', 'História Geral'], questoes: 12 },
             ],
           },
           {
@@ -674,6 +674,47 @@ export const FORMATOS_OFICIAIS: Record<string, FormatoConcursoReal> = {
         questoes: 100,
         minutos: 270,
         descricao: '100 questões objetivas de todas as disciplinas da EsPCEx',
+        blocos: [
+          {
+            area: 'Língua Portuguesa',
+            questoesTotal: 20,
+            disciplinas: [{ nome: 'Português', questoes: 20 }],
+          },
+          {
+            area: 'Física',
+            questoesTotal: 12,
+            disciplinas: [{ nome: 'Física', questoes: 12 }],
+          },
+          {
+            area: 'Química',
+            questoesTotal: 12,
+            disciplinas: [{ nome: 'Química', questoes: 12 }],
+          },
+          {
+            area: 'Matemática',
+            questoesTotal: 20,
+            disciplinas: [{ nome: 'Matemática', questoes: 20 }],
+          },
+          {
+            area: 'Geografia',
+            questoesTotal: 12,
+            disciplinas: [
+              { nome: 'Geografia', sinonimos: ['Geografia do Brasil', 'Geografia Geral'], questoes: 12 },
+            ],
+          },
+          {
+            area: 'História',
+            questoesTotal: 12,
+            disciplinas: [
+              { nome: 'História', sinonimos: ['História do Brasil', 'História Geral'], questoes: 12 },
+            ],
+          },
+          {
+            area: 'Língua Inglesa',
+            questoesTotal: 12,
+            disciplinas: [{ nome: 'Inglês', sinonimos: ['Língua Inglesa'], questoes: 12 }],
+          },
+        ],
       },
     ],
   },

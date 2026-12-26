@@ -1,24 +1,12 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { fetchWithAuth, useAuthStore } from "@/stores/auth-store";
 import { formatarDataHoraVersao } from "@batcaverna/utils";
 import { CURRENT_APP_VERSION } from "@/data/changelog";
 import { CURRENT_ADMIN_VERSION, ADMIN_CHANGELOG_HISTORY } from "@/data/admin-changelog";
-import { PainelAvisos } from "@/components/admin/PainelAvisos";
-import { PainelModeracao } from "@/components/admin/PainelModeracao";
-import { PainelSaude } from "@/components/admin/PainelSaude";
-import { PainelFeedback } from "@/components/admin/PainelFeedback";
-import { PainelSessoes } from "@/components/admin/PainelSessoes";
-import { PainelImportacao } from "@/components/admin/PainelImportacao";
-import { PainelResolucoes } from "@/components/admin/PainelResolucoes";
-import { PainelContestacoes } from "@/components/admin/PainelContestacoes";
-import { PainelContatos } from "@/components/admin/PainelContatos";
-import { PainelLacunasTeoria } from "@/components/admin/PainelLacunasTeoria";
-import { PainelResetSenha } from "@/components/admin/PainelResetSenha";
-import { PainelBancoQuestoes } from "@/components/admin/PainelBancoQuestoes";
-import { PainelBanners } from "@/components/admin/PainelBanners";
 import {
   AreaChart,
   Area,
@@ -26,10 +14,68 @@ import {
   YAxis,
   Tooltip,
   ResponsiveContainer,
-  BarChart,
-  Bar,
-  Cell,
 } from "recharts";
+
+const AdminTabSkeleton = () => (
+  <div className="space-y-4 rounded-2xl border border-bat-border bg-bat-bg-card p-6 animate-pulse">
+    <div className="h-6 w-56 rounded-lg bg-bat-bg-elevated" />
+    <div className="h-32 w-full rounded-xl bg-bat-bg-secondary/60" />
+    <div className="h-24 w-full rounded-xl bg-bat-bg-secondary/40" />
+  </div>
+);
+
+const PainelAvisos = dynamic(
+  () => import("@/components/admin/PainelAvisos").then((m) => m.PainelAvisos),
+  { ssr: false, loading: AdminTabSkeleton }
+);
+const PainelModeracao = dynamic(
+  () => import("@/components/admin/PainelModeracao").then((m) => m.PainelModeracao),
+  { ssr: false, loading: AdminTabSkeleton }
+);
+const PainelSaude = dynamic(
+  () => import("@/components/admin/PainelSaude").then((m) => m.PainelSaude),
+  { ssr: false, loading: AdminTabSkeleton }
+);
+const PainelFeedback = dynamic(
+  () => import("@/components/admin/PainelFeedback").then((m) => m.PainelFeedback),
+  { ssr: false, loading: AdminTabSkeleton }
+);
+const PainelSessoes = dynamic(
+  () => import("@/components/admin/PainelSessoes").then((m) => m.PainelSessoes),
+  { ssr: false, loading: AdminTabSkeleton }
+);
+const PainelImportacao = dynamic(
+  () => import("@/components/admin/PainelImportacao").then((m) => m.PainelImportacao),
+  { ssr: false, loading: AdminTabSkeleton }
+);
+const PainelResolucoes = dynamic(
+  () => import("@/components/admin/PainelResolucoes").then((m) => m.PainelResolucoes),
+  { ssr: false, loading: AdminTabSkeleton }
+);
+const PainelContestacoes = dynamic(
+  () => import("@/components/admin/PainelContestacoes").then((m) => m.PainelContestacoes),
+  { ssr: false, loading: AdminTabSkeleton }
+);
+const PainelContatos = dynamic(
+  () => import("@/components/admin/PainelContatos").then((m) => m.PainelContatos),
+  { ssr: false, loading: AdminTabSkeleton }
+);
+const PainelLacunasTeoria = dynamic(
+  () => import("@/components/admin/PainelLacunasTeoria").then((m) => m.PainelLacunasTeoria),
+  { ssr: false, loading: AdminTabSkeleton }
+);
+const PainelResetSenha = dynamic(
+  () => import("@/components/admin/PainelResetSenha").then((m) => m.PainelResetSenha),
+  { ssr: false, loading: AdminTabSkeleton }
+);
+const PainelBancoQuestoes = dynamic(
+  () => import("@/components/admin/PainelBancoQuestoes").then((m) => m.PainelBancoQuestoes),
+  { ssr: false, loading: AdminTabSkeleton }
+);
+const PainelBanners = dynamic(
+  () => import("@/components/admin/PainelBanners").then((m) => m.PainelBanners),
+  { ssr: false, loading: AdminTabSkeleton }
+);
 
 /** Métricas da plataforma vindas de /api/admin/painel */
 interface MetricasPlataforma {

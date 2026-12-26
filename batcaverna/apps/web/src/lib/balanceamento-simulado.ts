@@ -212,6 +212,17 @@ export interface ResultadoSelecaoBlocos {
   totalRepetidas: number;
 }
 
+function correspondeAoDiaProva(
+  diaProvaValor: string | number | null | undefined,
+  diaProvaNumero: number
+): boolean {
+  if (diaProvaValor === null || diaProvaValor === undefined) return false;
+  if (typeof diaProvaValor === 'number') return diaProvaValor === diaProvaNumero;
+  const texto = String(diaProvaValor).trim();
+  if (!texto) return false;
+  return new RegExp(`(?:^|\\D)${diaProvaNumero}(?:\\D|$)`).test(texto);
+}
+
 /**
  * Seleciona questões estruturadas estritamente pelos BLOCOS OFICIAIS do concurso.
  *
@@ -328,6 +339,7 @@ export async function selecionarQuestoesPorBlocos(
         .select('id, dificuldade, dia_prova')
         .eq('concurso_id', concursoId)
         .eq('ativa', true)
+        .or('anulada.is.null,anulada.eq.false')
         .in('materia_id', mids);
 
       if (ano) qQuery = qQuery.eq('ano', ano);
@@ -338,7 +350,9 @@ export async function selecionarQuestoesPorBlocos(
       // Prioriza questões do dia da prova correspondente, quando aplicável
       let pool = poolBruto;
       if (diaProvaNumero != null) {
-        const doDia = poolBruto.filter((q) => q.dia_prova === diaProvaNumero);
+        const doDia = poolBruto.filter((q) =>
+          correspondeAoDiaProva(q.dia_prova, diaProvaNumero)
+        );
         if (doDia.length >= disc.questoes) {
           pool = doDia;
         }
@@ -540,6 +554,7 @@ export async function selecionarQuestoesBalanceadas(
         .select('id, dificuldade, dia_prova')
         .eq('concurso_id', concursoId)
         .eq('ativa', true)
+        .or('anulada.is.null,anulada.eq.false')
         .eq('materia_id', mid);
 
       if (ano) qQuery = qQuery.eq('ano', ano);
@@ -550,7 +565,9 @@ export async function selecionarQuestoesBalanceadas(
       // Se foi especificado o dia da prova (ex: ENEM Dia 2), prioriza questões daquele dia
       let todas = todasBrutas;
       if (diaProvaNumero != null) {
-        const doDia = todasBrutas.filter((q) => q.dia_prova === diaProvaNumero);
+        const doDia = todasBrutas.filter((q) =>
+          correspondeAoDiaProva(q.dia_prova, diaProvaNumero)
+        );
         if (doDia.length >= qtdMateria) {
           todas = doDia;
         }
@@ -602,7 +619,8 @@ export async function selecionarQuestoesBalanceadas(
     .from('questoes')
     .select('id, dificuldade, dia_prova')
     .eq('concurso_id', concursoId)
-    .eq('ativa', true);
+    .eq('ativa', true)
+    .or('anulada.is.null,anulada.eq.false');
 
   if (materiaId) query = query.eq('materia_id', materiaId);
   if (ano) query = query.eq('ano', ano);
@@ -612,7 +630,9 @@ export async function selecionarQuestoesBalanceadas(
 
   let pool = poolBruto;
   if (diaProvaNumero != null) {
-    const doDia = poolBruto.filter((q) => q.dia_prova === diaProvaNumero);
+    const doDia = poolBruto.filter((q) =>
+      correspondeAoDiaProva(q.dia_prova, diaProvaNumero)
+    );
     if (doDia.length >= quantidadeTotal) {
       pool = doDia;
     }

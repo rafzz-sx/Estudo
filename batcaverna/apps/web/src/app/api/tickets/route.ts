@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase';
 import { getAuthUserFromRequest } from '@/lib/auth';
+import { aplicarLimiteAsync, limparTexto, uuidOuNulo } from '@/lib/seguranca';
+import { encriptarTexto } from '@/lib/cripto';
+
+const MOTIVOS_VALIDOS = new Set(['bugs', 'ideia', 'outros']);
 
 /**
  * Aceita cookie (navegador) e header Bearer (app/mobile).
@@ -59,6 +63,9 @@ export async function POST(req: NextRequest) {
     const user = await getUserFromRequest(req);
     if (!user) return NextResponse.json({ success: false, error: 'Não autorizado' }, { status: 401 });
 
+    const bloqueio = await aplicarLimiteAsync(req, 'criar-ticket', 6, 300, user.id);
+    if (bloqueio) return bloqueio;
+
     const supabase = createServerSupabaseClient();
 
     // Confirma cargo no banco de dados
@@ -71,22 +78,20 @@ export async function POST(req: NextRequest) {
     const ehAdmin = usuarioDb?.role === 'admin';
 
     const body = await req.json().catch(() => ({}));
-    const motivo = body?.motivo;
-    const titulo = typeof body?.titulo === 'string' ? body.titulo.trim() : '';
-    const descricao = (
-      typeof body?.descricao === 'string'
-        ? body.descricao
-        : typeof body?.mensagem_inicial === 'string'
-        ? body.mensagem_inicial
-        : ''
-    ).trim();
+    const motivo = typeof body?.motivo === 'string' && MOTIVOS_VALIDOS.has(body.motivo) ? body.motivo : null;
+    const titulo = limparTexto(body?.titulo, 150);
+    const descricao = limparTexto(body?.descricao ?? body?.mensagem_inicial, 4000);
 
     if (!motivo || !titulo || !descricao) {
-      return NextResponse.json({ success: false, error: 'Motivo, título e descrição são obrigatórios' }, { status: 400 });
+      return NextResponse.json(
+        { success: false, error: 'Motivo válido (bugs, ideia ou outros), título e descrição são obrigatórios' },
+        { status: 400 }
+      );
     }
 
     // Se não for admin no banco, força o id do próprio aluno solicitante
-    const donoTicketId = (ehAdmin && body?.user_id) ? body.user_id : user.id;
+    const alvoAdminId = ehAdmin ? uuidOuNulo(body?.user_id) : null;
+    const donoTicketId = alvoAdminId || user.id;
 
     // 1. Criar ticket
     const { data: ticket, error: tErr } = await supabase
@@ -94,7 +99,7 @@ export async function POST(req: NextRequest) {
       .insert({
         user_id: donoTicketId,
         motivo,
-        titulo: titulo.trim(),
+        titulo,
         status: 'aberto',
       })
       .select('id, titulo, status, criado_em')
@@ -102,13 +107,15 @@ export async function POST(req: NextRequest) {
 
     if (tErr || !ticket) throw tErr;
 
-    // 2. Criar primeira mensagem
-    await supabase.from('ticket_mensagens').insert({
+    // 2. Criar primeira mensagem cifrada em repouso (AES-256-GCM)
+    const conteudoCifrado = await encriptarTexto(descricao);
+    const { error: msgErr } = await supabase.from('ticket_mensagens').insert({
       ticket_id: ticket.id,
       autor_id: user.id,
       autor_role: ehAdmin ? 'admin' : 'usuario',
-      conteudo: descricao.trim(),
+      conteudo: conteudoCifrado || descricao,
     });
+    if (msgErr) throw msgErr;
 
     return NextResponse.json({
       success: true,

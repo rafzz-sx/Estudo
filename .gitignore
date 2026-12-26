@@ -36,8 +36,9 @@ web-build/
 # Temporary extraction data
 BANCO DE QUESTOES/
 
-# Antigravity awesome skills
-.agents/skills/
+# Antigravity awesome skills (ignora catálogo geral, mas versiona skills próprias do projeto)
+.agents/skills/*
+!.agents/skills/batcaverna-pdf-questoes/
 
 # Binaries
 *.apk
@@ -50,3 +51,5 @@ __pycache__/
 scripts/tmp/
 scripts/out/
 apps/web/public/images/concursos/_originais/
+batcaverna/scripts/backup_concursos_originais/
+scripts/backup_concursos_originais/

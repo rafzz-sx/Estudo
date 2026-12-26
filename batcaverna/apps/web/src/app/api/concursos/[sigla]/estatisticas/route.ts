@@ -63,35 +63,32 @@ export async function GET(
     const respondidas = porMateria.reduce((a, m) => a + m.respondidas, 0);
     const acertos = porMateria.reduce((a, m) => a + m.acertos, 0);
 
-    // ─── Total disponível, para mostrar o quanto já foi coberto ──
-    const { count: totalDisponivel } = await supabase
-      .from('questoes')
-      .select('id', { count: 'exact', head: true })
-      .eq('concurso_id', concurso.id)
-      .eq('ativa', true);
-
-    // ─── Evolução dos últimos 30 dias ────────────────────────
+    // ─── Total disponível + Evolução dos últimos 30 dias EM PARALELO ─
+    // Usa `questoes!inner(concurso_id)` para filtrar direto no Postgres,
+    // eliminando o bug de truncamento em 1.000 IDs de questões (ex: ENEM).
     const desde = new Date(Date.now() - 30 * 86_400_000).toISOString();
 
-    const { data: questoesDoConcurso } = await supabase
-      .from('questoes')
-      .select('id')
-      .eq('concurso_id', concurso.id)
-      .limit(20000);
+    const [totalRes, respostasRes] = await Promise.all([
+      supabase
+        .from('questoes')
+        .select('id', { count: 'exact', head: true })
+        .eq('concurso_id', concurso.id)
+        .eq('ativa', true),
+      supabase
+        .from('user_questao_respostas')
+        .select('questao_id, correta, respondido_em, questoes!inner (concurso_id)')
+        .eq('user_id', user.id)
+        .eq('questoes.concurso_id', concurso.id)
+        .gte('respondido_em', desde)
+        .order('respondido_em', { ascending: true })
+        .limit(5000),
+    ]);
 
-    const idsConcurso = new Set((questoesDoConcurso ?? []).map((q) => q.id));
-
-    const { data: respostas } = await supabase
-      .from('user_questao_respostas')
-      .select('questao_id, correta, respondido_em')
-      .eq('user_id', user.id)
-      .gte('respondido_em', desde)
-      .order('respondido_em', { ascending: true })
-      .limit(5000);
+    const totalDisponivel = totalRes.count;
+    const respostas = respostasRes.data;
 
     const porDia: Record<string, { total: number; acertos: number }> = {};
     for (const r of respostas ?? []) {
-      if (!idsConcurso.has(r.questao_id)) continue;
       const dia = String(r.respondido_em).slice(0, 10);
       porDia[dia] ??= { total: 0, acertos: 0 };
       porDia[dia].total += 1;

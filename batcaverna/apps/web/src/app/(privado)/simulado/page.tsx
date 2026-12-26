@@ -38,6 +38,7 @@ interface QuestaoSim {
   dificuldade: string;
   figura_descricao: string | null;
   figura_svg: string | null;
+  figura_url?: string | null;
   numero_original: string | null;
   area_conhecimento?: string;
   numero_no_simulado?: number;
@@ -51,6 +52,7 @@ interface Detalhe {
   questao_id: string;
   texto_base?: string | null;
   enunciado: string;
+  alternativas?: { letra: string; texto: string }[];
   dificuldade?: string;
   materia_nome?: string | null;
   resposta_dada: string | null;
@@ -59,6 +61,8 @@ interface Detalhe {
   explicacao: string | null;
   resolucao_passos: PassoResolucao[] | null;
   figura_descricao: string | null;
+  figura_svg?: string | null;
+  figura_url?: string | null;
 }
 
 interface DesempenhoDificuldade {
@@ -1508,7 +1512,11 @@ function Simulado() {
               <>
                 <TextoBaseCard texto={textoBaseFinal} />
 
-                <QuadroFigura descricao={figuraDescricaoFinal} svg={q.figura_svg} />
+                <QuadroFigura
+                  descricao={figuraDescricaoFinal}
+                  svg={q.figura_svg}
+                  imagemUrl={q.figura_url}
+                />
               </>
             );
           })()}
@@ -1958,39 +1966,49 @@ function Simulado() {
           ))}
         </div>
 
-        {revisando !== null && resultado.detalhes[revisando] && (
-          <div className="rounded-xl border border-bat-border bg-bat-bg-secondary/40 p-4">
-            <div className="flex items-center gap-2 mb-3">
-              <span className="rounded bg-bat-gold-400/20 px-2 py-0.5 text-xs font-bold text-bat-gold-400">
-                Questão {revisando + 1}
-              </span>
-              {resultado.detalhes[revisando].materia_nome && (
-                <span className="text-xs text-bat-text-muted">
-                  {resultado.detalhes[revisando].materia_nome}
+        {revisando !== null && resultado.detalhes[revisando] && (() => {
+          const det = resultado.detalhes[revisando];
+          const { textoBaseFinal, figuraDescricaoFinal } = tratarTextoBaseEFigura(
+            det.texto_base,
+            det.figura_descricao
+          );
+          return (
+            <div className="rounded-xl border border-bat-border bg-bat-bg-secondary/40 p-4">
+              <div className="flex items-center gap-2 mb-3">
+                <span className="rounded bg-bat-gold-400/20 px-2 py-0.5 text-xs font-bold text-bat-gold-400">
+                  Questão {revisando + 1}
                 </span>
-              )}
-              {resultado.detalhes[revisando].dificuldade && (
-                <span className="text-[11px] font-medium text-bat-text-muted ml-auto uppercase">
-                  Nível: {resultado.detalhes[revisando].dificuldade}
-                </span>
-              )}
+                {det.materia_nome && (
+                  <span className="text-xs text-bat-text-muted">
+                    {det.materia_nome}
+                  </span>
+                )}
+                {det.dificuldade && (
+                  <span className="text-[11px] font-medium text-bat-text-muted ml-auto uppercase">
+                    Nível: {det.dificuldade}
+                  </span>
+                )}
+              </div>
+
+              <TextoBaseCard texto={textoBaseFinal} />
+
+              <p className="mb-3 whitespace-pre-line text-sm leading-relaxed text-bat-text">
+                <MathText>{det.enunciado}</MathText>
+              </p>
+
+              <ResolucaoGabarito
+                respostaCorreta={det.resposta_correta}
+                explicacao={det.explicacao}
+                alternativas={det.alternativas}
+                passos={det.resolucao_passos}
+                figuraDescricao={figuraDescricaoFinal}
+                figuraSvg={det.figura_svg}
+                figuraUrl={det.figura_url}
+                alternativaEscolhida={det.resposta_dada}
+              />
             </div>
-
-            <TextoBaseCard texto={resultado.detalhes[revisando].texto_base} />
-
-            <p className="mb-3 whitespace-pre-line text-sm leading-relaxed text-bat-text">
-              <MathText>{resultado.detalhes[revisando].enunciado}</MathText>
-            </p>
-
-            <ResolucaoGabarito
-              respostaCorreta={resultado.detalhes[revisando].resposta_correta}
-              explicacao={resultado.detalhes[revisando].explicacao}
-              passos={resultado.detalhes[revisando].resolucao_passos}
-              figuraDescricao={resultado.detalhes[revisando].figura_descricao}
-              alternativaEscolhida={resultado.detalhes[revisando].resposta_dada}
-            />
-          </div>
-        )}
+          );
+        })()}
       </section>
     </div>
   );

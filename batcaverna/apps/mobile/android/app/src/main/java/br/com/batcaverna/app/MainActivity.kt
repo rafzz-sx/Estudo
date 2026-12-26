@@ -1,6 +1,7 @@
 package br.com.batcaverna.app
 
 import android.Manifest
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
@@ -38,6 +39,11 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         const val TARGET_URL = "https://estudo-tan.vercel.app"
+        private val APP_HOSTS = setOf(
+            "estudo-tan.vercel.app",
+            "batcaverna.app",
+            "www.batcaverna.app"
+        )
     }
 
     private lateinit var webView: WebView
@@ -76,19 +82,23 @@ class MainActivity : AppCompatActivity() {
 
     // Permissão em tempo de execução para gravação de áudio no WebView
     private var pendingAudioPermissionRequest: PermissionRequest? = null
+    private var pendingAudioAllowedResources: Array<String>? = null
     private val requestAudioPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { isGranted ->
-        if (isGranted) {
+        val req = pendingAudioPermissionRequest
+        val allowed = pendingAudioAllowedResources
+        if (isGranted && req != null && allowed != null && allowed.isNotEmpty()) {
             runOnUiThread {
-                pendingAudioPermissionRequest?.grant(pendingAudioPermissionRequest?.resources)
+                req.grant(allowed)
             }
         } else {
             runOnUiThread {
-                pendingAudioPermissionRequest?.deny()
+                req?.deny()
             }
         }
         pendingAudioPermissionRequest = null
+        pendingAudioAllowedResources = null
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -131,18 +141,18 @@ class MainActivity : AppCompatActivity() {
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
         settings.databaseEnabled = true
-        settings.allowFileAccess = true
-        settings.allowContentAccess = true
+        settings.allowFileAccess = false
+        settings.allowContentAccess = false
 
         // ─── Viewport: ajustar ao tamanho da tela, sem scroll horizontal ───
         settings.loadWithOverviewMode = true
         settings.useWideViewPort = false          // NÃO usar viewport largo
-        settings.setSupportZoom(false)
-        settings.builtInZoomControls = false
+        settings.setSupportZoom(true)
+        settings.builtInZoomControls = true
         settings.displayZoomControls = false
         settings.cacheMode = WebSettings.LOAD_DEFAULT
         settings.mediaPlaybackRequiresUserGesture = false
-        settings.javaScriptCanOpenWindowsAutomatically = true
+        settings.javaScriptCanOpenWindowsAutomatically = false
 
         // Desabilitar barra nativa de scroll horizontal mas permitir rolagem de conteúdo web
         webView.isHorizontalScrollBarEnabled = false
@@ -156,14 +166,15 @@ class MainActivity : AppCompatActivity() {
         val cookieManager = CookieManager.getInstance()
         cookieManager.setAcceptCookie(true)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             cookieManager.setAcceptThirdPartyCookies(webView, true)
         }
 
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                val url = request?.url?.toString() ?: return false
-                return handleUrlScheme(url)
+                val uri = request?.url ?: return false
+                if (request.isForMainFrame == false) return false
+                return handleUrlScheme(uri.toString())
             }
 
             @Deprecated("Deprecated in Java")
@@ -209,14 +220,14 @@ class MainActivity : AppCompatActivity() {
                             document.head.appendChild(style);
                         }
 
-                        // Garantir meta viewport correto
+                        // Garantir meta viewport acessível (permite zoom em gráficos e figuras)
                         var viewport = document.querySelector('meta[name="viewport"]');
                         if (!viewport) {
                             viewport = document.createElement('meta');
                             viewport.name = 'viewport';
                             document.head.appendChild(viewport);
                         }
-                        viewport.content = 'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no';
+                        viewport.content = 'width=device-width, initial-scale=1.0, maximum-scale=5.0';
                     })();
                     """.trimIndent(),
                     null
@@ -266,7 +277,8 @@ class MainActivity : AppCompatActivity() {
 
         webView.webChromeClient = object : WebChromeClient() {
             override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
-                if (consoleMessage != null) {
+                val isDebug = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+                if (isDebug && consoleMessage != null) {
                     android.util.Log.d("BatCavernaWeb", "${consoleMessage.message()} -- line ${consoleMessage.lineNumber()} of ${consoleMessage.sourceId()}")
                 }
                 return true
@@ -303,27 +315,38 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPermissionRequest(request: PermissionRequest?) {
                 if (request == null) return
-                val resources = request.resources
-                var needsAudio = false
-                for (res in resources) {
-                    if (res == PermissionRequest.RESOURCE_AUDIO_CAPTURE) {
-                        needsAudio = true
-                        break
-                    }
+                val originHost = request.origin?.host?.lowercase()
+                val originScheme = request.origin?.scheme?.lowercase()
+                if (originScheme != "https" || originHost == null || originHost !in APP_HOSTS) {
+                    runOnUiThread { request.deny() }
+                    return
                 }
 
+                val resources = request.resources ?: emptyArray()
+                val allowedResources = resources.filter {
+                    it == PermissionRequest.RESOURCE_AUDIO_CAPTURE ||
+                        it == PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID
+                }.toTypedArray()
+
+                if (allowedResources.isEmpty()) {
+                    runOnUiThread { request.deny() }
+                    return
+                }
+
+                val needsAudio = allowedResources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
                 if (needsAudio) {
                     if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                         runOnUiThread {
-                            request.grant(resources)
+                            request.grant(allowedResources)
                         }
                     } else {
                         pendingAudioPermissionRequest = request
+                        pendingAudioAllowedResources = allowedResources
                         requestAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                     }
                 } else {
                     runOnUiThread {
-                        request.grant(resources)
+                        request.grant(allowedResources)
                     }
                 }
             }
@@ -345,21 +368,63 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleUrlScheme(url: String): Boolean {
-        if (url.startsWith("tel:") ||
-            url.startsWith("mailto:") ||
-            url.startsWith("whatsapp:") ||
-            url.startsWith("intent:") ||
-            url.startsWith("market:")
+        val uri = try {
+            Uri.parse(url)
+        } catch (_: Exception) {
+            return true
+        }
+        val scheme = uri.scheme?.lowercase() ?: return true
+
+        // Bloqueia esquemas perigosos (file://, content://, javascript:)
+        if (scheme == "file" || scheme == "content" || scheme == "javascript") {
+            return true
+        }
+
+        if (scheme == "tel" ||
+            scheme == "mailto" ||
+            scheme == "whatsapp" ||
+            scheme == "market"
         ) {
             try {
-                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                val intent = Intent(Intent.ACTION_VIEW, uri)
                 startActivity(intent)
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 // Ignora se não tiver app instalado para o esquema
             }
             return true
         }
-        return false
+
+        if (scheme == "https" || scheme == "http") {
+            val host = uri.host?.lowercase() ?: return true
+            val isInternal = host in APP_HOSTS ||
+                host.endsWith(".supabase.co") ||
+                host == "youtube.com" ||
+                host.endsWith(".youtube.com") ||
+                host == "youtu.be" ||
+                host.endsWith(".googlevideo.com") ||
+                host.endsWith(".ytimg.com") ||
+                host == "archive.org" ||
+                host.endsWith(".archive.org") ||
+                host.endsWith(".scdn.co") ||
+                host.endsWith(".spotify.com")
+
+            if (!isInternal) {
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, uri))
+                } catch (_: Exception) {
+                    // Sem navegador disponível
+                }
+                return true
+            }
+
+            // Bloqueia downgrade para HTTP em texto claro em domínios oficiais
+            if (scheme == "http") {
+                return true
+            }
+            return false
+        }
+
+        return true
     }
 
     private fun setupBackHandler() {

@@ -21,39 +21,32 @@ export async function GET(req: NextRequest) {
 
     const supabase = createServerSupabaseClient();
 
-    // 1. Sessão ativa — encerrando antes a que já venceu (8 h ou virada de
-    //    dia). Esta rota não aplicava regra nenhuma, e como o store retorna
-    //    cedo quando encontra sessão ativa, `/start` (o único lugar que tinha
-    //    a regra) nunca mais era chamado: a mesma linha vivia para sempre.
-    const activeSession = await buscarSessaoAtiva(supabase, userId);
+    // Executa em paralelo: sessão ativa + histórico único de sessões do usuário
+    // (elimina a leitura duplicada de study_sessions para "hoje" vs "total").
+    const agoraBRT = new Date(Date.now() - 3 * 3600_000);
+    const inicioDoDiaISO = new Date(
+      Date.UTC(agoraBRT.getUTCFullYear(), agoraBRT.getUTCMonth(), agoraBRT.getUTCDate(), 3, 0, 0, 0)
+    ).toISOString();
 
-    // 2. Tempo de hoje (sessões iniciadas hoje)
-    const inicioDoDia = new Date();
-    inicioDoDia.setHours(0, 0, 0, 0);
+    const [activeSession, allSessions] = await Promise.all([
+      buscarSessaoAtiva(supabase, userId),
+      lerTudo<{ duracao_segundos: number | null; iniciada_em: string | null }>(() =>
+        supabase
+          .from('study_sessions')
+          .select('duracao_segundos, iniciada_em')
+          .eq('user_id', userId)
+      ),
+    ]);
 
-    const todaySessions = await lerTudo<{ duracao_segundos: number | null }>(() =>
-      supabase
-        .from('study_sessions')
-        .select('duracao_segundos')
-        .eq('user_id', userId)
-        .gte('iniciada_em', inicioDoDia.toISOString())
-    );
-
-    const tempoEstudoHoje = todaySessions.reduce((acc, s) => acc + (s.duracao_segundos || 0), 0);
-
-    // 3. Tempo total histórico
-    // `lerTudo` porque `study_sessions` passou a ter UMA LINHA POR DIA por
-    // usuário (a virada de dia é o que faz "tempo de hoje" funcionar). Sem
-    // paginação, o total de estudo pararia de crescer calado ao passar das
-    // 1.000 do teto do PostgREST — cerca de três anos de uso diário.
-    const allSessions = await lerTudo<{ duracao_segundos: number | null }>(() =>
-      supabase
-        .from('study_sessions')
-        .select('duracao_segundos')
-        .eq('user_id', userId)
-    );
-
-    const tempoEstudoTotal = allSessions.reduce((acc, s) => acc + (s.duracao_segundos || 0), 0);
+    let tempoEstudoHoje = 0;
+    let tempoEstudoTotal = 0;
+    for (const s of allSessions) {
+      const dur = s.duracao_segundos || 0;
+      tempoEstudoTotal += dur;
+      if (s.iniciada_em && s.iniciada_em >= inicioDoDiaISO) {
+        tempoEstudoHoje += dur;
+      }
+    }
 
     return NextResponse.json({
       success: true,

@@ -1,61 +1,82 @@
 import { NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase';
+import { anosDisponiveis } from '@/lib/contagens';
+
+const CACHE_TTL_MS = 5 * 60 * 1000;
+let cacheStats: {
+  expiraEm: number;
+  data: {
+    total_questoes: string | number;
+    total_questoes_exato: number;
+    total_concursos: number;
+    total_materias: number;
+    anos_cobertos: number;
+  };
+} | null = null;
 
 /**
  * GET /api/estatisticas-publicas
  *
- * Números do acervo para a landing page. Pública de propósito: quem ainda
- * não tem conta precisa ver o tamanho real do banco antes de se cadastrar.
- * Não expõe nenhum dado de usuário.
+ * Números do acervo para a landing page. Cacheado por 5 min em memória + Edge CDN
+ * e consultas em paralelo para resposta instantânea.
  */
 export async function GET() {
   try {
+    const agora = Date.now();
+    if (cacheStats && cacheStats.expiraEm > agora) {
+      return NextResponse.json(
+        { success: true, data: cacheStats.data },
+        {
+          headers: {
+            'Cache-Control': 'public, max-age=300, s-maxage=300, stale-while-revalidate=600',
+          },
+        }
+      );
+    }
+
     const supabase = createServerSupabaseClient();
 
-    const { count: totalQuestoes } = await supabase
-      .from('questoes')
-      .select('id', { count: 'exact', head: true });
+    const [qRes, cRes, mRes, anosLista] = await Promise.all([
+      supabase
+        .from('questoes')
+        .select('id', { count: 'exact', head: true })
+        .eq('ativa', true)
+        .or('anulada.is.null,anulada.eq.false'),
+      supabase.from('concursos').select('id', { count: 'exact', head: true }),
+      supabase.from('materias').select('id', { count: 'exact', head: true }),
+      anosDisponiveis(supabase, null),
+    ]);
 
-    const { count: totalConcursos } = await supabase
-      .from('concursos')
-      .select('id', { count: 'exact', head: true });
+    const totalQuestoes = qRes.count ?? 0;
+    const totalConcursos = cRes.count ?? 0;
+    const totalMaterias = mRes.count ?? 0;
+    const anosDistintos = anosLista.length;
 
-    const { count: totalMaterias } = await supabase
-      .from('materias')
-      .select('id', { count: 'exact', head: true });
+    const payload = {
+      total_questoes: totalQuestoes >= 2000 ? '+2 mil' : totalQuestoes,
+      total_questoes_exato: totalQuestoes,
+      total_concursos: totalConcursos,
+      total_materias: totalMaterias,
+      anos_cobertos: anosDistintos,
+    };
 
-    const { data: anos } = await supabase
-      .from('questoes')
-      .select('ano')
-      .not('ano', 'is', null)
-      .limit(20000);
-
-    const anosDistintos = new Set((anos ?? []).map((q) => q.ano)).size;
+    cacheStats = { expiraEm: agora + CACHE_TTL_MS, data: payload };
 
     return NextResponse.json(
-      {
-        success: true,
-        data: {
-          total_questoes: (totalQuestoes && totalQuestoes >= 2000) ? '+2 mil' : (totalQuestoes ?? 0),
-          total_questoes_exato: totalQuestoes ?? 0,
-          total_concursos: totalConcursos ?? 0,
-          total_materias: totalMaterias ?? 0,
-          anos_cobertos: anosDistintos,
-        },
-      },
+      { success: true, data: payload },
       {
         headers: {
-          'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600',
+          'Cache-Control': 'public, max-age=300, s-maxage=300, stale-while-revalidate=600',
         },
       }
     );
   } catch (error) {
     console.error('GET /api/estatisticas-publicas error:', error);
-    // A home não pode quebrar por causa disso: devolve zeros.
     return NextResponse.json({
       success: true,
       data: {
         total_questoes: 0,
+        total_questoes_exato: 0,
         total_concursos: 0,
         total_materias: 0,
         anos_cobertos: 0,

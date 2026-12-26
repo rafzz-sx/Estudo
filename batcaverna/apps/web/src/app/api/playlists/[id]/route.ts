@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase';
 import { getAuthUserFromRequest } from '@/lib/auth';
+import { uuidOuNulo } from '@/lib/seguranca';
 
 /** Confere que a playlist existe E pertence a quem está chamando. */
 async function minhaPlaylist(
@@ -23,13 +24,21 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { id } = await params;
+    const { id: idBruto } = await params;
 
     const user = await getAuthUserFromRequest(req);
     if (!user) {
       return NextResponse.json(
         { success: false, error: 'Não autorizado' },
         { status: 401 }
+      );
+    }
+
+    const id = uuidOuNulo(idBruto);
+    if (!id) {
+      return NextResponse.json(
+        { success: false, error: 'Playlist não encontrada' },
+        { status: 404 }
       );
     }
 
@@ -42,12 +51,12 @@ export async function POST(
     }
 
     const body = await req.json().catch(() => ({}));
-    const musicaId = String(body?.musica_id ?? '');
+    const musicaId = uuidOuNulo(body?.musica_id);
     const acao = body?.acao === 'remover' ? 'remover' : 'adicionar';
 
     if (!musicaId) {
       return NextResponse.json(
-        { success: false, error: 'Informe a música.' },
+        { success: false, error: 'Informe uma música válida.' },
         { status: 400 }
       );
     }
@@ -59,6 +68,21 @@ export async function POST(
         .eq('playlist_id', id)
         .eq('musica_id', musicaId);
       return NextResponse.json({ success: true, data: { removida: true } });
+    }
+
+    // Impede IDOR: só permite adicionar músicas do acervo público ou criadas pelo próprio aluno
+    const { data: musicaAcessivel } = await supabase
+      .from('musicas')
+      .select('id')
+      .eq('id', musicaId)
+      .or(`user_id.is.null,user_id.eq.${user.id}`)
+      .maybeSingle();
+
+    if (!musicaAcessivel) {
+      return NextResponse.json(
+        { success: false, error: 'Música não encontrada ou indisponível.' },
+        { status: 404 }
+      );
     }
 
     const { count } = await supabase

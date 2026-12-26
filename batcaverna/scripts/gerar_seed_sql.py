@@ -314,7 +314,7 @@ CREATE TEMP TABLE stg_questoes (
   materia_nome      TEXT,
   assunto_nome      TEXT,
   ano               INTEGER,
-  dia_prova         TEXT,
+  dia_prova         INTEGER,
   banca             TEXT,
   numero_ordem      INTEGER,
   numero_original   TEXT,
@@ -326,6 +326,7 @@ CREATE TEMP TABLE stg_questoes (
   resposta_correta  TEXT,
   explicacao        TEXT,
   figura_descricao  TEXT,
+  figura_url        TEXT,
   resolucao_passos  JSONB,
   resolucao_status  TEXT,
   precisa_resolucao BOOLEAN,
@@ -373,7 +374,7 @@ INSERT INTO questoes (
   concurso_id, materia_id, assunto_id,
   enunciado, texto_base, alternativas, resposta_correta, explicacao,
   ano, banca, dificuldade, dia_prova, numero_ordem, numero_original,
-  area_conhecimento, figura_descricao, resolucao_passos, resolucao_status,
+  area_conhecimento, figura_descricao, figura_url, resolucao_passos, resolucao_status,
   precisa_resolucao, anulada, hash_conteudo, arquivo_origem, ativa
 )
 SELECT
@@ -381,7 +382,7 @@ SELECT
   s.enunciado, s.texto_base, s.alternativas, s.resposta_correta, s.explicacao,
   s.ano, s.banca, s.dificuldade::dificuldade_tipo, s.dia_prova,
   s.numero_ordem, s.numero_original, s.area_conhecimento, s.figura_descricao,
-  s.resolucao_passos, s.resolucao_status, s.precisa_resolucao, s.anulada,
+  s.figura_url, s.resolucao_passos, s.resolucao_status, s.precisa_resolucao, s.anulada,
   s.hash_conteudo, s.arquivo_origem, TRUE
 FROM stg_questoes s
 JOIN concursos c ON c.sigla = s.concurso_sigla
@@ -419,12 +420,16 @@ def emitir_lote(questoes: list[dict], concurso: str, lote: int, lotes: int) -> s
         else:
             status = "pendente"
 
+        dia_raw = str(q.get("dia_prova") or "")
+        m_dia = re.search(r"[12]", dia_raw)
+        dia_int = int(m_dia.group(0)) if m_dia else None
+
         campos = [
             lit(q["concurso_sigla"]),
             lit(q["materia"]),
             lit(q["assunto"][:150] if q["assunto"] else "Geral"),
             lit(q["ano"]),
-            lit(q["dia_prova"]),
+            lit(dia_int),
             lit(q["banca"][:80] if q["banca"] else None),
             lit(q["numero_ordem"]),
             lit(q["numero_original"][:20] if q["numero_original"] else None),
@@ -436,6 +441,7 @@ def emitir_lote(questoes: list[dict], concurso: str, lote: int, lotes: int) -> s
             lit(q["resposta_correta"]),
             lit(q["explicacao_oficial"]),
             lit(q["figura_descricao"]),
+            lit(q.get("figura_url")),
             lit(passos),
             lit(status),
             lit(precisa),

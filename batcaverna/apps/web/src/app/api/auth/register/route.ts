@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { aplicarLimite, aplicarLimiteAsync } from '@/lib/seguranca';
+import { aplicarLimiteAsync } from '@/lib/seguranca';
 import { createServerSupabaseClient } from '@/lib/supabase';
 import {
   generateAccessToken,
@@ -31,7 +31,7 @@ function getSupabase() {
 // ═══════════════════════════════════════════════════════════════
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
+    const body = await req.json().catch(() => ({}));
     const { nome, apelido, email, senha, data_nascimento, concursos_interesse, aceite_termos } = body;
 
     // 5 cadastros a cada 10 min por IP e e-mail: barra criação de contas em massa.
@@ -40,7 +40,12 @@ export async function POST(req: NextRequest) {
     if (bloqueio) return bloqueio;
 
     // ─── 1. Validações Blindadas ──────────────────────────────
-    if (!nome?.trim() || !apelido?.trim() || !email?.trim() || !senha) {
+    if (
+      typeof nome !== 'string' || !nome.trim() ||
+      typeof apelido !== 'string' || !apelido.trim() ||
+      typeof email !== 'string' || !email.trim() ||
+      typeof senha !== 'string' || !senha || senha.length > 256
+    ) {
       return NextResponse.json(
         { success: false, error: 'Campos obrigatórios: nome completo, apelido, email e senha' },
         { status: 400 }
@@ -115,11 +120,13 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // ─── 3. Verificar apelido já em uso ───────────────────────
+    // ─── 3. Verificar apelido já em uso (escapando curingas LIKE _ e %) ─
+    const apelidoEscapado = apelido.trim().replace(/[\\%_]/g, '\\$&');
     const { data: existingApelido, error: apelidoCheckErr } = await supabase
       .from('users')
       .select('id')
-      .ilike('apelido', apelido.trim())
+      .ilike('apelido', apelidoEscapado)
+      .limit(1)
       .maybeSingle();
 
     // Se a query falhou, NÃO permitir cadastro
@@ -144,9 +151,7 @@ export async function POST(req: NextRequest) {
     // nascem no formato novo; as antigas migram no próximo login.
     const senhaHash = await hashSenha(senha);
 
-    const isAdminEmail = email.toLowerCase().trim() === 'raf4biel.venafro@gmail.com';
-
-    // ─── 5. Inserir usuário ───────────────────────────────────
+    // ─── 5. Inserir usuário (nunca auto-promove admin pelo endpoint público) ─
     const { data: newUser, error: insertError } = await supabase
       .from('users')
       .insert({
@@ -155,12 +160,12 @@ export async function POST(req: NextRequest) {
         email: email.toLowerCase().trim(),
         senha_hash: senhaHash,
         data_nascimento: data_nascimento || null,
-        email_verified: isAdminEmail ? true : false,
-        role: isAdminEmail ? 'admin' : 'user',
-        xp_total: isAdminEmail ? 25000 : 0,
-        nivel_atual: isAdminEmail ? 15 : 1,
-        streak_dias: isAdminEmail ? 30 : 0,
-        maior_combo_pessoal: isAdminEmail ? 50 : 0,
+        email_verified: false,
+        role: 'user',
+        xp_total: 0,
+        nivel_atual: 1,
+        streak_dias: 0,
+        maior_combo_pessoal: 0,
       })
       .select('id, nome, apelido, email, role, xp_total, nivel_atual, criado_em')
       .single();

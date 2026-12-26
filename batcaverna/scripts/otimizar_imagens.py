@@ -32,7 +32,7 @@ from pathlib import Path
 from PIL import Image
 
 PASTA = Path("apps/web/public/images/concursos")
-BACKUP = PASTA / "_originais"
+BACKUP = Path("scripts/backup_concursos_originais")
 
 LARGURA_MAX = 1280
 QUALIDADE = 78

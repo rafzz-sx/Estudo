@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { fetchWithAuth } from "@/stores/auth-store";
 import { QuadroFigura } from "@/components/questoes/QuadroFigura";
 import { MathText } from "@/components/MathText";
+import { sanitizarSvg } from "@/lib/seguranca";
 
 type Fila = "resolucao" | "figura";
 
@@ -42,6 +43,7 @@ interface QuestaoPendente {
   precisa_resolucao: boolean;
   figura_descricao: string | null;
   figura_svg: string | null;
+  figura_url?: string | null;
   ano: number | null;
   dia_prova: string | null;
   numero_original: string | null;
@@ -80,7 +82,9 @@ export function PainelResolucoes() {
     explicacao: string;
     passos: Passo[];
     figura_svg: string;
-  }>({ explicacao: "", passos: [], figura_svg: "" });
+    figura_url: string;
+  }>({ explicacao: "", passos: [], figura_svg: "", figura_url: "" });
+  const [enviandoImagem, setEnviandoImagem] = useState(false);
 
   const [salvando, setSalvando] = useState(false);
   const [aviso, setAviso] = useState<string | null>(null);
@@ -144,7 +148,43 @@ export function PainelResolucoes() {
             { titulo: TITULOS_SUGERIDOS[1], conteudo: "", formula: null },
           ],
       figura_svg: q.figura_svg ?? "",
+      figura_url: q.figura_url ?? "",
     });
+  };
+
+  const enviarImagemArquivo = async (file: File) => {
+    setEnviandoImagem(true);
+    setAviso(null);
+    try {
+      const resUrl = await fetchWithAuth("/api/upload/signed-url", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          type: "questao-figura",
+          mimeType: file.type,
+          size: file.size,
+        }),
+      });
+      const jsonUrl = await resUrl.json();
+      if (!jsonUrl.success || !jsonUrl.data?.signedUrl) {
+        setAviso(jsonUrl.error ?? "Falha ao preparar upload da imagem.");
+        return;
+      }
+      const uploadRes = await fetch(jsonUrl.data.signedUrl, {
+        method: "PUT",
+        headers: { "Content-Type": file.type },
+        body: file,
+      });
+      if (!uploadRes.ok) {
+        setAviso("Não foi possível enviar a imagem ao storage.");
+        return;
+      }
+      setRascunho((r) => ({ ...r, figura_url: jsonUrl.data.publicUrl }));
+    } catch {
+      setAviso("Erro de conexão ao enviar imagem.");
+    } finally {
+      setEnviandoImagem(false);
+    }
   };
 
   const salvar = async (q: QuestaoPendente) => {
@@ -158,6 +198,7 @@ export function PainelResolucoes() {
           explicacao: rascunho.explicacao,
           passos: rascunho.passos.filter((p) => p.conteudo.trim()),
           figura_svg: rascunho.figura_svg,
+          figura_url: rascunho.figura_url.trim() || null,
         }),
       });
       const json = await res.json();
@@ -168,8 +209,8 @@ export function PainelResolucoes() {
       }
 
       const alvo = `${q.concursos?.sigla || "Questão"} ${q.ano ? `(${q.ano})` : ""}`;
-      const temSvg = !!rascunho.figura_svg.trim();
-      const resolveu = fila === "figura" ? temSvg : true;
+      const temVisual = !!rascunho.figura_svg.trim() || !!rascunho.figura_url.trim();
+      const resolveu = fila === "figura" ? temVisual : true;
 
       if (resolveu) {
         setItens((lista) => lista.filter((i) => i.id !== q.id));
@@ -184,12 +225,12 @@ export function PainelResolucoes() {
         setItens((lista) =>
           lista.map((i) =>
             i.id === q.id
-              ? { ...i, explicacao: rascunho.explicacao, figura_svg: null }
+              ? { ...i, explicacao: rascunho.explicacao, figura_svg: null, figura_url: null }
               : i
           )
         );
         setAviso(
-          `Salvo parcialmente, mas ${alvo} continua pendente de ilustração SVG.`
+          `Salvo parcialmente, mas ${alvo} continua pendente de imagem ou ilustração SVG.`
         );
       }
     } catch {
@@ -553,7 +594,11 @@ export function PainelResolucoes() {
                         </div>
                       )}
 
-                      <QuadroFigura descricao={q.figura_descricao} svg={rascunho.figura_svg || q.figura_svg} />
+                      <QuadroFigura
+                        descricao={q.figura_descricao}
+                        svg={rascunho.figura_svg || q.figura_svg}
+                        imagemUrl={rascunho.figura_url || q.figura_url}
+                      />
 
                       <p className="text-xs sm:text-sm text-bat-text font-medium leading-relaxed whitespace-pre-line">
                         <MathText>{q.enunciado}</MathText>
@@ -606,6 +651,37 @@ export function PainelResolucoes() {
                           </div>
                         )}
 
+                        <div className="space-y-2 rounded-xl border border-bat-border bg-bat-bg-card p-3">
+                          <label className="text-[11px] font-bold uppercase tracking-wider text-bat-text-secondary block">
+                            🖼️ Imagem Real da Questão (PNG / WebP / JPG)
+                          </label>
+                          <div className="flex flex-col sm:flex-row gap-2">
+                            <input
+                              type="url"
+                              value={rascunho.figura_url}
+                              onChange={(e) =>
+                                setRascunho({ ...rascunho, figura_url: e.target.value })
+                              }
+                              placeholder="https://... (URL pública da imagem recortada da prova)"
+                              className="input-field text-xs font-mono flex-1"
+                            />
+                            <label className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-bat-gold-400/40 bg-bat-gold-400/10 px-3 py-2 text-xs font-bold text-bat-gold-400 hover:bg-bat-gold-400/20 cursor-pointer shrink-0">
+                              <span>{enviandoImagem ? "Enviando..." : "📤 Enviar imagem"}</span>
+                              <input
+                                type="file"
+                                accept="image/png,image/jpeg,image/webp,image/gif"
+                                disabled={enviandoImagem}
+                                className="hidden"
+                                onChange={(e) => {
+                                  const f = e.target.files?.[0];
+                                  if (f) enviarImagemArquivo(f);
+                                  e.target.value = "";
+                                }}
+                              />
+                            </label>
+                          </div>
+                        </div>
+
                         <textarea
                           value={rascunho.figura_svg}
                           onChange={(e) =>
@@ -616,18 +692,27 @@ export function PainelResolucoes() {
                           className="input-field text-xs font-mono w-full"
                         />
 
-                        {/* Pré-visualização do SVG em tempo real */}
-                        {rascunho.figura_svg && (
-                          <div className="mt-3 p-4 rounded-xl border border-bat-border bg-bat-bg-card">
-                            <span className="text-[10px] font-mono font-bold uppercase text-bat-text-muted block mb-2">
-                              Prévia em Tempo Real da Imagem:
-                            </span>
-                            <div
-                              className="w-full flex justify-center items-center overflow-x-auto max-h-64"
-                              dangerouslySetInnerHTML={{ __html: rascunho.figura_svg }}
-                            />
-                          </div>
-                        )}
+                        {/* Pré-visualização sanitizada do SVG em tempo real */}
+                        {rascunho.figura_svg && (() => {
+                          const svgPreview = sanitizarSvg(rascunho.figura_svg);
+                          return (
+                            <div className="mt-3 p-4 rounded-xl border border-bat-border bg-bat-bg-card">
+                              <span className="text-[10px] font-mono font-bold uppercase text-bat-text-muted block mb-2">
+                                Prévia em Tempo Real da Imagem:
+                              </span>
+                              {svgPreview ? (
+                                <div
+                                  className="w-full flex justify-center items-center overflow-x-auto max-h-64"
+                                  dangerouslySetInnerHTML={{ __html: svgPreview }}
+                                />
+                              ) : (
+                                <p className="text-xs text-rose-400">
+                                  SVG inválido ou bloqueado pela política de segurança.
+                                </p>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </div>
                     )}
 

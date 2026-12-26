@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthUserFromRequest } from '@/lib/auth';
 import { pesquisarNoYouTube } from '@/lib/youtube';
+import { aplicarLimiteAsync } from '@/lib/seguranca';
 
 /**
  * GET /api/musicas/youtube/buscar?q=termo
@@ -13,8 +14,11 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'Não autorizado' }, { status: 401 });
     }
 
+    const bloqueio = await aplicarLimiteAsync(req, 'youtube-buscar', 20, 300, user.id);
+    if (bloqueio) return bloqueio;
+
     const { searchParams } = new URL(req.url);
-    const termo = searchParams.get('q')?.trim();
+    const termo = searchParams.get('q')?.trim().slice(0, 100);
 
     if (!termo || termo.length < 2) {
       return NextResponse.json(

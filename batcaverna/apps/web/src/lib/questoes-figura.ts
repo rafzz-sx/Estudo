@@ -20,6 +20,11 @@ export function tratarTextoBaseEFigura(
   let figuraDescricaoFinal = figuraDescricao ? figuraDescricao.trim() : null;
 
   if (textoBaseFinal) {
+    // Remove eventual tag [FIGURA_URL: ...] residual para nunca vazar como texto bruto
+    textoBaseFinal = textoBaseFinal
+      .replace(/\[?\s*FIGURA_URL\s*:\s*(?:https:\/\/[^\]\s]+|\/images\/[^\]\s]+)\s*\]?/gi, "")
+      .trim();
+
     const match = textoBaseFinal.match(/\[(?:DESCRIÇÃO DA IMAGEM|IMAGEM):\s*([\s\S]*?)\]/i);
     if (match) {
       if (!figuraDescricaoFinal) {
@@ -27,6 +32,8 @@ export function tratarTextoBaseEFigura(
       }
       const semTag = textoBaseFinal.replace(match[0], "").trim();
       textoBaseFinal = semTag.length > 0 ? semTag : null;
+    } else if (!textoBaseFinal.length) {
+      textoBaseFinal = null;
     }
   }
 

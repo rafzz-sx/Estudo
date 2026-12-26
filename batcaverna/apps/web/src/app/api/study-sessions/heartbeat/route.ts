@@ -1,10 +1,11 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest, NextResponse, after } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase';
 import { getAuthUserFromRequest } from '@/lib/auth';
 import { calcularNivel } from '@batcaverna/utils';
 import { avaliarStreak } from '@/lib/gamificacao';
 import { buscarSessaoAtiva, duracaoAceita } from '@/lib/sessao-estudo';
 import { notificarAmigosEstudandoComFiltro } from '@/lib/notificacao-amigo';
+import { aplicarLimiteAsync } from '@/lib/seguranca';
 
 async function getUserFromRequest(req: NextRequest): Promise<string | null> {
   // Aceita cookie (navegador) e header Bearer (app/mobile).
@@ -17,6 +18,10 @@ export async function POST(req: NextRequest) {
   try {
     const userId = await getUserFromRequest(req);
     if (!userId) return NextResponse.json({ success: false, error: 'Não autorizado' }, { status: 401 });
+
+    // Rate limit por usuário: no máximo 6 heartbeats por minuto (intervalo normal é 30s)
+    const bloqueio = await aplicarLimiteAsync(req, 'study-heartbeat', 6, 60, userId);
+    if (bloqueio) return bloqueio;
 
     const body = await req.json().catch(() => ({}));
     const supabase = createServerSupabaseClient();
@@ -99,8 +104,11 @@ export async function POST(req: NextRequest) {
     const bonusSincronia = boosterAtivo ? 0.20 : 0;
     const multiplicador = Math.min(Math.round((multiplicadorBase + bonusSincronia) * 100) / 100, 1.7);
 
-    // XP: 1 XP por minuto de estudo x multiplicador
-    const xpGanhoNesteIntervalo = Math.max(0, Math.round((diffSegundos / 60) * multiplicador));
+    // XP calculado sobre minutos INTEIROS completados nesta sessão (evita 0 XP em <=29s e 2x XP em 30s)
+    const minutosAntes = Math.floor(duracaoAtualBanco / 60);
+    const minutosDepois = Math.floor(novaDuracao / 60);
+    const minutosNovos = Math.max(0, minutosDepois - minutosAntes);
+    const xpGanhoNesteIntervalo = Math.max(0, Math.round(minutosNovos * multiplicador));
     const novoXpSessao = (session.xp_ganho_na_sessao || 0) + xpGanhoNesteIntervalo;
 
     const updatePayload: Record<string, any> = {
@@ -124,29 +132,29 @@ export async function POST(req: NextRequest) {
       .eq('id', session.id);
 
     // Filtro Anti-Falso Disparo: Notificar amigos apenas após 2 minutos (120s) de estudo real
-    // e apenas na 1ª sessão do dia (gerenciado internamente por notificarAmigosEstudandoComFiltro)
+    // Usa `after()` para não ser descartado pelo runtime serverless sem atrasar a resposta
     if (novaDuracao >= 120) {
-      notificarAmigosEstudandoComFiltro(supabase, userId, session.id, novaDuracao).catch((errNotif) => {
-        console.warn('Aviso ao notificar amigos estudando:', errNotif);
+      after(async () => {
+        try {
+          await notificarAmigosEstudandoComFiltro(supabase, userId, session.id, novaDuracao);
+        } catch (errNotif) {
+          console.warn('Aviso ao notificar amigos estudando:', errNotif);
+        }
       });
     }
 
-    // Atualizar XP total, NÍVEL e streak do usuário.
-    //
-    // O nível precisa ser recalculado aqui como já é em /questoes/responder,
-    // /simulados/finalizar e /teoria/concluir. Sem isso, quem sobe de nível
-    // só estudando no cronômetro continuava com `nivel_atual` antigo no
-    // banco — e como o AppShell lê o nível do banco, a patente do aluno
-    // ficava congelada até ele responder uma questão.
+    // Atualizar tempo_estudo_total_segundos, XP total, NÍVEL e streak do usuário.
     let nivelDepois = calcularNivel(0);
     let subiuNivel = false;
     let xpTotalDepois = 0;
 
-    if (xpGanhoNesteIntervalo > 0) {
+    if (xpGanhoNesteIntervalo > 0 || diffSegundos > 0) {
       try {
         const { data: userData } = await supabase
           .from('users')
-          .select('xp_total, streak_dias, maior_streak, ultimo_dia_estudado, escudos_streak, escudo_recarregado_em, escudos_usados_total')
+          .select(
+            'xp_total, tempo_estudo_total_segundos, streak_dias, maior_streak, ultimo_dia_estudado, escudos_streak, escudo_recarregado_em, escudos_usados_total'
+          )
           .eq('id', userId)
           .single();
 
@@ -157,11 +165,8 @@ export async function POST(req: NextRequest) {
         nivelDepois = calcularNivel(xpTotalDepois);
         subiuNivel = nivelDepois.nivel > nivelAntes.nivel;
 
-        // Estudar no cronômetro também mantém a corrente de dias viva.
-        const hoje = agora.toISOString().split('T')[0];
-        // O escudo vale em TODO caminho que mexe na sequência. Sem isto,
-        // quem estudou só no cronômetro naquele dia perderia a corrente
-        // mesmo tendo escudo disponível.
+        // Data no fuso BRT (UTC-3) para consistência com o dia do estudante brasileiro
+        const hoje = new Date(agora.getTime() - 3 * 3600_000).toISOString().slice(0, 10);
         const resStreak = avaliarStreak({
           ultimoDiaEstudado: userData?.ultimo_dia_estudado ?? null,
           hoje,
@@ -176,6 +181,8 @@ export async function POST(req: NextRequest) {
           .update({
             xp_total: xpTotalDepois,
             nivel_atual: nivelDepois.nivel,
+            tempo_estudo_total_segundos:
+              (userData?.tempo_estudo_total_segundos ?? 0) + diffSegundos,
             streak_dias: streak,
             maior_streak: Math.max(userData?.maior_streak ?? 0, streak),
             escudos_streak: resStreak.escudos,
@@ -187,7 +194,7 @@ export async function POST(req: NextRequest) {
           })
           .eq('id', userId);
       } catch (err) {
-        console.warn('Aviso ao atualizar XP do usuário:', err);
+        console.warn('Aviso ao atualizar XP/tempo do usuário:', err);
       }
     }
 

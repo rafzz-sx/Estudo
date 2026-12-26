@@ -154,6 +154,7 @@ async function dispararEmail(corpo: {
           ]
         : [];
 
+      let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
       const info = await Promise.race([
         transporter.sendMail({
           from,
@@ -169,10 +170,15 @@ async function dispararEmail(corpo: {
             'X-Entity-Ref-ID': `batcaverna-${Date.now()}`,
           },
         }),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error(`Timeout SMTP após ${TIMEOUT_MS}ms`)), TIMEOUT_MS)
-        ),
-      ]);
+        new Promise<never>((_, reject) => {
+          timeoutHandle = setTimeout(
+            () => reject(new Error(`Timeout SMTP após ${TIMEOUT_MS}ms`)),
+            TIMEOUT_MS
+          );
+        }),
+      ]).finally(() => {
+        if (timeoutHandle) clearTimeout(timeoutHandle);
+      });
 
       return { ok: true, id: info.messageId };
     } catch (err: unknown) {
@@ -356,6 +362,15 @@ function moldura(titulo: string, miolo: string): string {
 </body></html>`;
 }
 
+function escaparHtml(valor: string): string {
+  return String(valor)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 /**
  * E-mail com Link de Redefinição Seguro e Código Alternativo de 6 dígitos
  */
@@ -367,7 +382,10 @@ export function modeloResetSenhaLinkECodigo(params: {
 }) {
   const { token, codigo, minutos, email } = params;
   const urlBase = obterAppUrl();
-  const link = `${urlBase}/auth/recuperar?token=${token}&email=${encodeURIComponent(email)}`;
+  const link = `${urlBase}/auth/recuperar?token=${encodeURIComponent(token)}&email=${encodeURIComponent(email)}`;
+  const emailSafe = escaparHtml(email);
+  const codigoSafe = escaparHtml(codigo);
+  const linkSafe = escaparHtml(link);
 
   return {
     assunto: '🔐 Recuperação de Senha — BatCaverna',
@@ -377,10 +395,10 @@ export function modeloResetSenhaLinkECodigo(params: {
          Saudações, <strong>Soldado</strong>!
        </p>
        <p style="margin:0 0 20px 0;">
-         Recebemos uma solicitação para redefinir as credenciais de acesso da sua conta (<strong>${email}</strong>) na BatCaverna.
+         Recebemos uma solicitação para redefinir as credenciais de acesso da sua conta (<strong>${emailSafe}</strong>) na BatCaverna.
        </p>
        <p style="margin:0 0 24px 0;text-align:center;">
-         <a href="${link}" style="display:inline-block;padding:15px 34px;background:linear-gradient(135deg, #F5C518 0%, #FFD700 50%, #EAB308 100%);color:#07070A;text-decoration:none;font-weight:800;font-size:15px;border-radius:12px;letter-spacing:0.5px;box-shadow:0 6px 20px rgba(245,197,24,0.35);">
+         <a href="${linkSafe}" style="display:inline-block;padding:15px 34px;background:linear-gradient(135deg, #F5C518 0%, #FFD700 50%, #EAB308 100%);color:#07070A;text-decoration:none;font-weight:800;font-size:15px;border-radius:12px;letter-spacing:0.5px;box-shadow:0 6px 20px rgba(245,197,24,0.35);">
            ⚡ REDEFINIR MINHA SENHA
          </a>
        </p>
@@ -389,7 +407,7 @@ export function modeloResetSenhaLinkECodigo(params: {
        </p>
        <div style="margin:0 0 22px 0;padding:16px;background:#09090D;border:1px solid #23232C;border-radius:12px;text-align:center;">
          <span style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:32px;letter-spacing:10px;color:#F5C518;font-weight:900;text-shadow:0 0 12px rgba(245,197,24,0.4);">
-           ${codigo}
+           ${codigoSafe}
          </span>
        </div>
        <div style="margin:0 0 16px 0;padding:12px 16px;background:rgba(245,197,24,0.06);border-left:3px solid #F5C518;border-radius:0 8px 8px 0;">
@@ -420,6 +438,7 @@ export function modeloConfirmacaoSenhaAlterada(email: string) {
     dateStyle: 'short',
     timeStyle: 'medium',
   }).format(new Date());
+  const emailSafe = escaparHtml(email);
 
   return {
     assunto: '🛡️ Notificação de Segurança: Sua senha foi alterada na BatCaverna',
@@ -429,9 +448,9 @@ export function modeloConfirmacaoSenhaAlterada(email: string) {
          Aviso de Segurança Operacional,
        </p>
        <p style="margin:0 0 16px 0;">
-         Confirmamos que a senha da sua conta (<strong>${email}</strong>) na BatCaverna foi redefinida com sucesso em <strong>${dataFormatada}</strong>.
+         Confirmamos que a senha da sua conta (<strong>${emailSafe}</strong>) na BatCaverna foi redefinida com sucesso em <strong>${escaparHtml(dataFormatada)}</strong>.
        </p>
-       <div style="margin:0 0 20px 0;padding:14px 16px;background:#09090D;border:1px solid #10B981/30;border-radius:12px;">
+       <div style="margin:0 0 20px 0;padding:14px 16px;background:#09090D;border:1px solid rgba(16,185,129,0.3);border-radius:12px;">
          <p style="margin:0;font-size:13px;color:#34D399;font-weight:600;">
            ✓ Todas as sessões e dispositivos conectados anteriormente foram desconectados por precaução.
          </p>
@@ -455,6 +474,7 @@ export function modeloConfirmacaoSenhaAlterada(email: string) {
 
 /** O código de 6 dígitos simples (retrocompatibilidade) */
 export function modeloCodigoDeSenha(codigo: string, minutos: number) {
+  const codigoSafe = escaparHtml(codigo);
   return {
     assunto: '🔐 Recuperação de Senha — BatCaverna',
     html: moldura(
@@ -462,7 +482,7 @@ export function modeloCodigoDeSenha(codigo: string, minutos: number) {
       `<p style="margin:0 0 16px 0;">Use o código abaixo na tela de recuperação:</p>
        <p style="margin:0 0 16px 0;padding:14px;background:#0B0B0F;border:1px solid #2A2A33;border-radius:12px;text-align:center;
                  font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:30px;letter-spacing:8px;color:#F5C518;font-weight:bold;">
-         ${codigo}
+         ${codigoSafe}
        </p>
        <p style="margin:0;">Ele vale por <strong style="color:#EDEDF0;">${minutos} minutos</strong> e só pode ser usado uma vez.</p>`
     ),
@@ -473,20 +493,22 @@ export function modeloCodigoDeSenha(codigo: string, minutos: number) {
 /** E-mail de confirmação de cadastro com token */
 export function modeloVerificacaoEmail(token: string, nome: string) {
   const urlBase = obterAppUrl();
-  const link = `${urlBase}/verificar-email?token=${token}`;
+  const link = `${urlBase}/verificar-email?token=${encodeURIComponent(token)}`;
+  const nomeSafe = escaparHtml(nome);
+  const linkSafe = escaparHtml(link);
 
   return {
     assunto: `Confirme seu e-mail na BatCaverna, ${nome}`,
     html: moldura(
       'Confirmação de e-mail',
-      `<p style="margin:0 0 16px 0;">Olá, <strong>${nome}</strong>! Bem-vindo à BatCaverna.</p>
+      `<p style="margin:0 0 16px 0;">Olá, <strong>${nomeSafe}</strong>! Bem-vindo à BatCaverna.</p>
        <p style="margin:0 0 16px 0;">Para ativar seu acesso e validar seu endereço, clique no botão abaixo:</p>
        <p style="margin:0 0 20px 0;text-align:center;">
-         <a href="${link}" style="display:inline-block;padding:12px 24px;background:#F5C518;color:#0B0B0F;text-decoration:none;font-weight:bold;border-radius:8px;">
+         <a href="${linkSafe}" style="display:inline-block;padding:12px 24px;background:#F5C518;color:#0B0B0F;text-decoration:none;font-weight:bold;border-radius:8px;">
            Confirmar meu e-mail
          </a>
        </p>
-       <p style="margin:0;font-size:12px;color:#8E8E98;">Ou acesse diretamente: <a href="${link}" style="color:#F5C518;">${link}</a></p>`
+       <p style="margin:0;font-size:12px;color:#8E8E98;">Ou acesse diretamente: <a href="${linkSafe}" style="color:#F5C518;">${linkSafe}</a></p>`
     ),
     texto:
       `Olá, ${nome}! Bem-vindo à BatCaverna.\n\n` +

@@ -1,6 +1,7 @@
 "use client";
 
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { fetchWithAuth, useAuthStore } from "@/stores/auth-store";
@@ -14,10 +15,15 @@ import { ContestarGabarito } from "@/components/questoes/ContestarGabarito";
 import { MathText } from "@/components/MathText";
 import { tratarTextoBaseEFigura } from "@/lib/questoes-figura";
 import { TextoBaseCard } from "@/components/questoes/TextoBaseCard";
-import {
-  BoletimSessaoModal,
-  type ItemHistoricoSessao,
-} from "@/components/questoes/BoletimSessaoModal";
+import { type ItemHistoricoSessao } from "@/components/questoes/BoletimSessaoModal";
+
+const BoletimSessaoModal = dynamic(
+  () =>
+    import("@/components/questoes/BoletimSessaoModal").then(
+      (m) => m.BoletimSessaoModal
+    ),
+  { ssr: false }
+);
 
 // ─── Contratos ───────────────────────────────────────────────
 interface Alternativa {
@@ -38,6 +44,7 @@ interface Questao {
   numero_original: string | null;
   figura_descricao: string | null;
   figura_svg: string | null;
+  figura_url?: string | null;
   precisa_resolucao: boolean;
   anulada: boolean | null;
   tem_comentario: boolean | null;
@@ -56,6 +63,7 @@ interface Resultado {
   resolucao_passos: PassoResolucao[] | null;
   figura_descricao: string | null;
   figura_svg: string | null;
+  figura_url?: string | null;
   precisa_resolucao: boolean;
   revisao: {
     agendada_para: string | null;
@@ -315,6 +323,7 @@ function BancoDeQuestoes() {
         resolucao_passos: r.resolucao_passos,
         figura_descricao: r.figura_descricao,
         figura_svg: r.figura_svg,
+        figura_url: r.figura_url ?? questao.figura_url ?? null,
         precisa_resolucao: r.precisa_resolucao,
         alternativas: questao.alternativas,
         chutou: r.chutou,
@@ -793,6 +802,7 @@ function BancoDeQuestoes() {
                   <QuadroFigura
                     descricao={figuraDescricaoFinal}
                     svg={questao.figura_svg}
+                    imagemUrl={questao.figura_url}
                   />
                 </>
               );
@@ -1007,6 +1017,7 @@ function BancoDeQuestoes() {
                     passos={resultado.resolucao_passos}
                     figuraDescricao={resultado.figura_descricao}
                     figuraSvg={resultado.figura_svg}
+                    figuraUrl={resultado.figura_url ?? questao.figura_url}
                     precisaResolucao={resultado.precisa_resolucao}
                     alternativaEscolhida={escolhida}
                     revisao={resultado.revisao}

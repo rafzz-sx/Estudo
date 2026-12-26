@@ -24,6 +24,7 @@ interface Questao {
   numero_original?: string | null;
   figura_descricao?: string | null;
   figura_svg?: string | null;
+  figura_url?: string | null;
   vezes_respondida?: number | null;
   vezes_acertada?: number | null;
   criado_em: string;
@@ -709,10 +710,11 @@ export function PainelBancoQuestoes() {
                 </div>
 
                 {/* Imagem / Figura da Questão */}
-                {(q.figura_svg || q.figura_descricao) && (
+                {(q.figura_url || q.figura_svg || q.figura_descricao) && (
                   <QuadroFigura
                     svg={q.figura_svg}
                     descricao={q.figura_descricao}
+                    imagemUrl={q.figura_url}
                     titulo="Figura da Questão"
                   />
                 )}

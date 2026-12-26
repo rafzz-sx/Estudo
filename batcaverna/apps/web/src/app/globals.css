@@ -1,4 +1,3 @@
-@import url('https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap');
 @import "tailwindcss";
 
 /* ============================================================
@@ -69,9 +68,9 @@
   --color-bat-silver: #C0C0C0;
   --color-bat-bronze: #CD7F32;
 
-  /* Fontes */
-  --font-heading: 'Chakra Petch', 'Orbitron', sans-serif;
-  --font-body: 'Inter', 'Sora', system-ui, sans-serif;
+  /* Fontes (auto-hospedadas via next/font/google em layout.tsx — 100% compatível com CSP) */
+  --font-heading: var(--font-chakra), 'Chakra Petch', sans-serif;
+  --font-body: var(--font-inter), 'Inter', system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', 'Fira Code', monospace;
 }
 

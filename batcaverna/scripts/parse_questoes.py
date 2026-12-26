@@ -281,6 +281,7 @@ class Questao:
     explicacao_oficial: str | None
     figura_descricao: str | None
     arquivo_origem: str
+    figura_url: str | None = None
     hash_conteudo: str = ""
     # Questão que a banca anulou. Vira uma tarja na tela em vez de um
     # aviso enfiado no meio do enunciado.
@@ -332,6 +333,10 @@ RE_ALT = re.compile(
 RE_ROTULO_QUESTAO = re.compile(r"^\s*QUEST[ÃA]O\s*:\s*\d+[^\n]*$", re.M | re.I)
 
 RE_IMAGEM = re.compile(r"\[?\s*IMAGEM\s*:\s*([^\]\n]+)\]?", re.I)
+RE_FIGURA_URL = re.compile(
+    r"^\s*\[?\s*FIGURA_URL\s*:\s*(https://[^\]\s]+|/images/[^\]\s]+)\s*\]?\s*$",
+    re.M | re.I,
+)
 
 # "[QUESTÃO ANULADA NO GABARITO OFICIAL]" — informação da banca que o
 # extrator colou no começo do enunciado. Vira campo, não texto.
@@ -479,12 +484,19 @@ def montar_questao(
     if not enunciado or len(enunciado) < 12:
         return None
 
-    # Figura descrita em texto: vira o "quadro branco" na plataforma.
+    # Figura descrita em texto ou imagem real recortada do PDF.
     figura = None
-    fonte_figura = f"{texto_base or ''}\n{enunciado}"
+    figura_url = None
+    fonte_figura = f"{texto_base or ''}\n{enunciado}\n{bloco}"
     m_img = RE_IMAGEM.search(fonte_figura)
     if m_img:
         figura = limpar(m_img.group(1))
+    m_fig_url = RE_FIGURA_URL.search(fonte_figura)
+    if m_fig_url:
+        figura_url = m_fig_url.group(1).strip()
+        if texto_base:
+            texto_base = limpar(RE_FIGURA_URL.sub("", texto_base)) or None
+        enunciado = limpar(RE_FIGURA_URL.sub("", enunciado))
 
     # Gabarito embutido no próprio bloco (layout ENEM-2022)
     resposta = None
@@ -515,6 +527,7 @@ def montar_questao(
         resposta_correta=resposta,
         explicacao_oficial=explicacao,
         figura_descricao=figura,
+        figura_url=figura_url,
         arquivo_origem=ctx["arquivo"],
         anulada=anulada,
         avisos=avisos,

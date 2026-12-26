@@ -9,7 +9,9 @@ import { hashToken } from '@/lib/auth';
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json().catch(() => ({}));
-    const { refresh_token } = body;
+    const refresh_token =
+      (typeof body?.refresh_token === 'string' && body.refresh_token) ||
+      req.cookies.get('bat_refresh_token')?.value;
 
     if (refresh_token) {
       try {

@@ -15,11 +15,16 @@ function pareceChave(valor: string): boolean {
   return valor.length >= 40 && (/^eyJ[\w-]+\.[\w-]+\.[\w-]+$/.test(valor) || /^sb_[\w-]+$/.test(valor));
 }
 
+let serverClientSingleton: SupabaseClient | null = null;
+
 /**
  * Cliente Supabase para uso no servidor (API routes).
+ * Reutiliza instância singleton por processo para reduzir latência e alocação.
  * Requer SUPABASE_SERVICE_ROLE_KEY configurada no ambiente.
  */
 export function createServerSupabaseClient(): SupabaseClient {
+  if (serverClientSingleton) return serverClientSingleton;
+
   const envServiceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
 
   if (!pareceChave(envServiceKey)) {
@@ -33,12 +38,13 @@ export function createServerSupabaseClient(): SupabaseClient {
     );
   }
 
-  return createClient(getUrl(), envServiceKey, {
+  serverClientSingleton = createClient(getUrl(), envServiceKey, {
     auth: {
       autoRefreshToken: false,
       persistSession: false,
     },
   });
+  return serverClientSingleton;
 }
 
 /**

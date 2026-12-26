@@ -27,6 +27,7 @@ export function ResolucaoGabarito({
   passos,
   figuraDescricao,
   figuraSvg,
+  figuraUrl,
   precisaResolucao,
   alternativaEscolhida,
   revisao,
@@ -41,6 +42,7 @@ export function ResolucaoGabarito({
   passos?: PassoResolucao[] | null;
   figuraDescricao?: string | null;
   figuraSvg?: string | null;
+  figuraUrl?: string | null;
   precisaResolucao?: boolean;
   alternativaEscolhida?: string | null;
   revisao?: {
@@ -78,6 +80,7 @@ export function ResolucaoGabarito({
       <QuadroFigura
         descricao={figuraDescricao}
         svg={figuraSvg}
+        imagemUrl={figuraUrl}
         titulo="Figura de apoio da resolução"
       />
 

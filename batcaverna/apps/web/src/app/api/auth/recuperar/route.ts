@@ -184,10 +184,6 @@ export async function POST(req: NextRequest) {
 // ═══════════════════════════════════════════════════════════════
 export async function PUT(req: NextRequest) {
   try {
-    // 10 tentativas a cada 15 min por IP para evitar força bruta
-    const bloqueio = await aplicarLimiteAsync(req, 'redefinir-senha', 10, 900);
-    if (bloqueio) return bloqueio;
-
     const body = await req.json().catch(() => ({}));
     const email = String(body?.email ?? '').toLowerCase().trim();
     const tokenInformado = String(body?.token ?? '').trim();
@@ -195,7 +191,11 @@ export async function PUT(req: NextRequest) {
     const recoveryCodeInformado = String(body?.recovery_code ?? '').trim().toUpperCase();
     const novaSenha = String(body?.nova_senha ?? '');
 
-    if (!email || (!tokenInformado && !codeInformado && !recoveryCodeInformado) || !novaSenha) {
+    // Rate limit duplo independente: por IP e por conta (barra força bruta no código de 6 dígitos)
+    const bloqueio = await aplicarLimiteAsync(req, 'redefinir-senha', 8, 900, email || undefined);
+    if (bloqueio) return bloqueio;
+
+    if (!email || (!tokenInformado && !codeInformado && !recoveryCodeInformado) || !novaSenha || novaSenha.length > 256) {
       return NextResponse.json(
         { success: false, error: 'E-mail, credencial de recuperação e nova senha são obrigatórios' },
         { status: 400 }
@@ -232,11 +232,11 @@ export async function PUT(req: NextRequest) {
 
     // ─── 1. Fluxo de Código de Contingência do Admin (Break-Glass) ─
     if (recoveryCodeInformado) {
-      // Regra de segurança: Apenas administradores podem usar recovery codes
+      // Mensagem genérica 400 para não enumerar contas de administrador
       if (user.role !== 'admin') {
         return NextResponse.json(
-          { success: false, error: 'Acesso negado: Código de contingência exclusivo para administradores.' },
-          { status: 403 }
+          { success: false, error: 'Código ou token inválido ou expirado.' },
+          { status: 400 }
         );
       }
 
@@ -248,11 +248,11 @@ export async function PUT(req: NextRequest) {
         .eq('admin_id', user.id)
         .eq('codigo_hash', recHash)
         .eq('usado', false)
-        .single();
+        .maybeSingle();
 
       if (!recCode) {
         return NextResponse.json(
-          { success: false, error: 'Código de contingência inválido ou já utilizado.' },
+          { success: false, error: 'Código ou token inválido ou expirado.' },
           { status: 400 }
         );
       }
@@ -318,7 +318,44 @@ export async function PUT(req: NextRequest) {
       );
     }
 
-    // ─── 3. Atualizar Senha com PBKDF2 e Desbloquear Conta ───
+    // ─── 3. Consumo ATÔMICO do token/código ANTES de alterar a senha (evita TOCTOU) ─
+    let consumidoComSucesso = false;
+    const agoraISO = new Date().toISOString();
+
+    if (tabelaTokenUsada === 'admin_recovery_codes') {
+      const { data: consumed } = await supabase
+        .from('admin_recovery_codes')
+        .update({ usado: true, usado_em: agoraISO })
+        .eq('id', tokenValidoId)
+        .eq('usado', false)
+        .select('id');
+      consumidoComSucesso = Boolean(consumed && consumed.length > 0);
+    } else if (tabelaTokenUsada === 'password_reset_tokens') {
+      const { data: consumed } = await supabase
+        .from('password_reset_tokens')
+        .update({ usado: true, usado_em: agoraISO })
+        .eq('id', tokenValidoId)
+        .eq('usado', false)
+        .select('id');
+      consumidoComSucesso = Boolean(consumed && consumed.length > 0);
+    } else {
+      const { data: consumed } = await supabase
+        .from('email_verification_tokens')
+        .update({ usado: true })
+        .eq('id', tokenValidoId)
+        .eq('usado', false)
+        .select('id');
+      consumidoComSucesso = Boolean(consumed && consumed.length > 0);
+    }
+
+    if (!consumidoComSucesso) {
+      return NextResponse.json(
+        { success: false, error: 'Link, código ou credencial inválida ou já utilizada.' },
+        { status: 400 }
+      );
+    }
+
+    // ─── 4. Atualizar Senha com PBKDF2 e Desbloquear Conta ───
     const novaSenhaHash = await hashSenha(novaSenha);
     const { error: updateError } = await supabase
       .from('users')
@@ -337,42 +374,32 @@ export async function PUT(req: NextRequest) {
       );
     }
 
-    // ─── 4. Marcar o Token / Código como Usado ───────────────
-    if (tabelaTokenUsada === 'admin_recovery_codes') {
-      await supabase
-        .from('admin_recovery_codes')
-        .update({ usado: true, usado_em: new Date().toISOString() })
-        .eq('id', tokenValidoId);
-
-      // Registrar na trilha de auditoria
-      try {
-        await supabase.from('admin_audit_log').insert({
-          admin_id: user.id,
-          acao: 'recuperacao_admin_via_codigo_contingencia',
-          entidade_afetada: 'users',
-          entidade_id: user.id,
-          detalhes: { data: new Date().toISOString() },
-        });
-      } catch (auditErr) {
-        console.warn('Aviso: falha ao registrar log de auditoria:', auditErr);
-      }
-    } else if (tabelaTokenUsada === 'password_reset_tokens') {
-      await supabase
+    // Invalidar TODOS os tokens irmãos de reset (link + código de 6 dígitos) e sessões ativas
+    await Promise.allSettled([
+      supabase
         .from('password_reset_tokens')
-        .update({ usado: true, usado_em: new Date().toISOString() })
-        .eq('id', tokenValidoId);
-    } else {
-      await supabase
+        .update({ usado: true, usado_em: agoraISO })
+        .eq('user_id', user.id)
+        .eq('usado', false),
+      supabase
         .from('email_verification_tokens')
         .update({ usado: true })
-        .eq('id', tokenValidoId);
-    }
-
-    // ─── 5. Invalidar Todas as Sessões Ativas (Revogação) ─────
-    await supabase
-      .from('refresh_tokens')
-      .delete()
-      .eq('user_id', user.id);
+        .eq('user_id', user.id)
+        .like('token', 'reset_%')
+        .eq('usado', false),
+      supabase.from('refresh_tokens').delete().eq('user_id', user.id),
+      ...(tabelaTokenUsada === 'admin_recovery_codes'
+        ? [
+            supabase.from('admin_audit_log').insert({
+              admin_id: user.id,
+              acao: 'recuperacao_admin_via_codigo_contingencia',
+              entidade_afetada: 'users',
+              entidade_id: user.id,
+              detalhes: { data: agoraISO },
+            }),
+          ]
+        : []),
+    ]);
 
     // ─── 6. Enviar Notificação Transacional de Segurança ──────
     if (temProvedorDeEmail()) {

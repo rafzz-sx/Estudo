@@ -8,7 +8,7 @@
  * 2. Registramos as novidades técnicas no `ADMIN_CHANGELOG_HISTORY`.
  * 3. NUNCA vazamos informações administrativas no `changelog.ts` público dos alunos.
  */
-export const CURRENT_ADMIN_VERSION = '2.5.0';
+export const CURRENT_ADMIN_VERSION = '2.5.1';
 
 export interface AdminAlteracao {
   modulo: string;
@@ -24,6 +24,30 @@ export interface AdminReleaseItem {
 }
 
 export const ADMIN_CHANGELOG_HISTORY: AdminReleaseItem[] = [
+  {
+    versao: '2.5.1',
+    dataLancamento: '2026-12-25T21:20:00-03:00',
+    titulo: 'Upload de Figuras Reais, Code-Splitting do Painel & Hardening Interno',
+    resumo:
+      'Otimização estrutural do Command Center com carregamento sob demanda dos 13 painéis administrativos, suporte completo a upload e vínculo de imagens reais (figura_url) na fila de resoluções e no importador, sanitização estrita de prévia SVG e correções de auditoria/importação.',
+    alteracoes: [
+      {
+        modulo: 'Banco de Questões & Figuras',
+        descricao:
+          'Adicionado upload direto de imagens (WebP/PNG/JPG) via signed URL na Fila de Figuras/Resoluções, suporte à tag [FIGURA_URL: ...] no importador de .txt e normalização de dia_prova inteiro compatível com o schema de produção.',
+      },
+      {
+        modulo: 'Performance do Command Center',
+        descricao:
+          'Todos os 13 painéis administrativos passaram a ser carregados dinamicamente sob demanda (next/dynamic), reduzindo o bundle inicial da rota /admin.',
+      },
+      {
+        modulo: 'Segurança & Auditoria',
+        descricao:
+          'Sanitização estrita de SVGs na prévia e gravação, validação de links e concurso_alvo nos avisos, correção do destino de log para admin_audit_log e endurecimento de políticas RLS e Storage.',
+      },
+    ],
+  },
   {
     versao: '2.5.0',
     dataLancamento: '2026-11-24T22:00:00-03:00',

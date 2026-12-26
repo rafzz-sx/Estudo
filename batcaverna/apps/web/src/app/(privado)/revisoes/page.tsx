@@ -22,6 +22,7 @@ interface QuestaoRevisao {
   numero_original: string | null;
   figura_descricao: string | null;
   figura_svg: string | null;
+  figura_url?: string | null;
   precisa_resolucao: boolean;
   concursos: { sigla: string; emoji: string | null; cor_tema: string | null } | null;
   materias: { nome: string; icone_emoji: string | null } | null;
@@ -44,6 +45,7 @@ interface Resultado {
   resolucao_passos: PassoResolucao[] | null;
   figura_descricao: string | null;
   figura_svg: string | null;
+  figura_url?: string | null;
   precisa_resolucao: boolean;
   revisao: {
     agendada_para: string | null;
@@ -244,6 +246,7 @@ export default function RevisoesPage() {
               <QuadroFigura
                 descricao={figuraDescricaoFinal}
                 svg={questao.figura_svg}
+                imagemUrl={questao.figura_url}
               />
             </>
           );
@@ -348,6 +351,7 @@ export default function RevisoesPage() {
               passos={resultado.resolucao_passos}
               figuraDescricao={resultado.figura_descricao}
               figuraSvg={resultado.figura_svg}
+              figuraUrl={resultado.figura_url ?? questao.figura_url}
               precisaResolucao={resultado.precisa_resolucao}
               alternativaEscolhida={escolhida}
               revisao={resultado.revisao}

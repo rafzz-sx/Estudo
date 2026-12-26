@@ -83,8 +83,9 @@ const nextConfig: NextConfig = {
   // Não anuncia "X-Powered-By: Next.js" — não entrega a stack de graça.
   poweredByHeader: false,
 
+  // Evita que erros de TypeScript passem despercebidos para produção
   typescript: {
-    ignoreBuildErrors: true,
+    ignoreBuildErrors: false,
   },
 
   // Habilita compressão gzip/brotli automática para diminuir tamanho de transferência
@@ -124,6 +125,16 @@ const nextConfig: NextConfig = {
           {
             key: "Cache-Control",
             value: "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400",
+          },
+        ],
+      },
+      {
+        // Estatísticas públicas da home: cache navegador 5 min e Edge 10 min
+        source: "/api/estatisticas-publicas",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "public, max-age=300, s-maxage=600, stale-while-revalidate=3600",
           },
         ],
       },

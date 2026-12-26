@@ -21,12 +21,14 @@ Se você está configurando um banco Supabase do zero:
 As questões oficiais estão divididas em arquivos SQL para facilitar a execução sem estourar o limite de tempo do SQL Editor:
 
 ```
-cn_01.sql      cn_02.sql        (Colégio Naval / CPACN)
-eear_01.sql                     (EEAR - Especialistas da Aeronáutica)
-efomm_01.sql                    (EFOMM - Marinha Mercante)
-enem_01.sql .. enem_05.sql      (ENEM - Todas as áreas)
-epcar_01.sql   epcar_02.sql     (EPCAR - Cadetes do Ar)
-esa_01.sql                      (ESA - Sargentos das Armas)
+cn_01.sql      cn_02.sql                (Colégio Naval / CPACN)
+eear_01.sql                             (EEAR - Especialistas da Aeronáutica)
+efomm_01.sql                            (EFOMM - Marinha Mercante)
+enem_01.sql .. enem_05.sql              (ENEM - Todas as áreas)
+epcar_01.sql   epcar_02.sql             (EPCAR - Cadetes do Ar)
+esa_01.sql                              (ESA - Sargentos das Armas)
+espcex_01.sql .. espcex_03.sql          (EsPCEx 2015–2026 — 1.196 questões oficiais)
+espcex_04_vincular_figuras.sql          (EsPCEx — vincula as 250 figuras WebP após migration 038)
 ```
 
 Cada script cria os vínculos entre matérias, assuntos e concursos correspondentes e insere as questões com validação de unicidade por hash de conteúdo (`hash_conteudo`).

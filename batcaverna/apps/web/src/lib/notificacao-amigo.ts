@@ -19,25 +19,23 @@ export async function notificarAmigosEstudandoComFiltro(
     return;
   }
 
-  // Início do dia em BRT (UTC-3)
+  // Início do dia em BRT (UTC-3), independente do timezone do servidor
   const agora = new Date();
-  const hojeInicioBRT = new Date(agora);
-  hojeInicioBRT.setHours(hojeInicioBRT.getHours() - 3);
-  hojeInicioBRT.setHours(0, 0, 0, 0);
-  hojeInicioBRT.setHours(hojeInicioBRT.getHours() + 3);
+  const agoraBRT = new Date(agora.getTime() - 3 * 60 * 60 * 1000);
+  const hojeInicioBRT = new Date(
+    Date.UTC(agoraBRT.getUTCFullYear(), agoraBRT.getUTCMonth(), agoraBRT.getUTCDate(), 3, 0, 0, 0)
+  );
   const hojeInicioISO = hojeInicioBRT.toISOString();
 
-  // 2. Verificar se já existe qualquer notificação enviada HOJE referente a este aluno
+  // 2. Verificar se já existe notificação enviada HOJE referente a este aluno (query filtrada no Postgres — sem full scan)
   const { data: notificacoesHoje } = await supabase
     .from('notificacoes')
-    .select('id, dados_extra')
-    .gte('criada_em', hojeInicioISO);
+    .select('id')
+    .gte('criada_em', hojeInicioISO)
+    .contains('dados_extra', { amigo_id: userId })
+    .limit(1);
 
-  const jaNotificouHoje = (notificacoesHoje || []).some(
-    (n: any) => n.dados_extra && (n.dados_extra.amigo_id === userId || n.dados_extra.autor_id === userId)
-  );
-
-  if (jaNotificouHoje) {
+  if (notificacoesHoje && notificacoesHoje.length > 0) {
     return; // Já enviou notificação hoje, não repete!
   }
 

@@ -214,9 +214,22 @@ function AuthForm() {
   };
 
   const getDestinationUrl = () => {
-    const redirectParam = searchParams?.get("redirect");
-    if (redirectParam && redirectParam.startsWith("/") && !redirectParam.startsWith("/auth")) {
-      return redirectParam;
+    const redirectParam = searchParams?.get("redirect")?.trim();
+    if (
+      redirectParam &&
+      redirectParam.startsWith("/") &&
+      !redirectParam.startsWith("//") &&
+      !redirectParam.startsWith("/\\") &&
+      !redirectParam.startsWith("/auth")
+    ) {
+      try {
+        const parsed = new URL(redirectParam, window.location.origin);
+        if (parsed.origin === window.location.origin) {
+          return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+        }
+      } catch {
+        return "/dashboard";
+      }
     }
     return "/dashboard";
   };
@@ -254,15 +267,13 @@ function AuthForm() {
       if (!res.ok || !json?.success) {
         setErros([json?.error || "E-mail ou senha incorretos"]);
       } else {
-        // Salvar estado na store do cliente
+        // Salvar estado na store do cliente (os cookies HttpOnly já foram gravados pelo servidor)
         if (json.data?.user && json.data?.access_token) {
           useAuthStore.getState().setAuth(
             json.data.user,
             json.data.access_token,
             json.data.refresh_token
           );
-          // Garantir cookie client-side
-          document.cookie = `bat_access_token=${json.data.access_token}; path=/; max-age=604800; SameSite=Lax`;
         }
         window.location.href = getDestinationUrl();
       }
@@ -303,6 +314,8 @@ function AuthForm() {
     if (concursosSelecionados.length === 0)
       novosErros.push("Selecione pelo menos um concurso");
     if (!aceiteTermos) novosErros.push("Aceite os termos de uso");
+    if (!aceiteIdade)
+      novosErros.push("Confirme a declaração de idade ou autorização de responsável legal");
 
     if (novosErros.length > 0) {
       setErros(novosErros);
@@ -323,6 +336,7 @@ function AuthForm() {
           data_nascimento: dataNascimento,
           concursos_interesse: concursosSelecionados,
           aceite_termos: aceiteTermos,
+          aceite_menor_idade: aceiteIdade,
         }),
       });
 
@@ -336,15 +350,13 @@ function AuthForm() {
       if (!res.ok || !json?.success) {
         setErros([json?.error || "Erro ao cadastrar"]);
       } else {
-        // Salvar sessão diretamente e navegar para a Dashboard
+        // Salvar sessão diretamente e navegar para a Dashboard (cookies HttpOnly gravados pelo servidor)
         if (json.data?.user && json.data?.access_token) {
           useAuthStore.getState().setAuth(
             json.data.user,
             json.data.access_token,
             json.data.refresh_token
           );
-          // Garantir cookie client-side
-          document.cookie = `bat_access_token=${json.data.access_token}; path=/; max-age=604800; SameSite=Lax`;
         }
         window.location.href = getDestinationUrl();
       }

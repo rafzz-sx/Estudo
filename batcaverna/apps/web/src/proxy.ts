@@ -41,12 +41,15 @@ const AUTH_ROUTES = ['/auth'];
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
-  // ─── Ignorar API routes, assets estáticos, etc. ─────────────
+  // ─── Ignorar API routes e arquivos estáticos conhecidos ──────
+  const ehAssetEstatico = /\.(?:ico|png|jpg|jpeg|gif|webp|avif|svg|css|js|map|woff2?|ttf|eot|txt|xml|json|webmanifest|mp3|mp4|webm)$/i.test(
+    pathname
+  );
   if (
     pathname.startsWith('/api/') ||
     pathname.startsWith('/_next/') ||
     pathname.startsWith('/favicon') ||
-    pathname.includes('.')
+    ehAssetEstatico
   ) {
     return NextResponse.next();
   }
@@ -56,11 +59,11 @@ export async function proxy(request: NextRequest) {
     request.cookies.get('bat_access_token')?.value ||
     request.headers.get('Authorization')?.replace('Bearer ', '');
 
-  const isProtectedRoute = PROTECTED_ROUTES.some((route) =>
-    pathname.startsWith(route)
+  const isProtectedRoute = PROTECTED_ROUTES.some(
+    (route) => pathname === route || pathname.startsWith(`${route}/`)
   );
-  const isAuthRoute = AUTH_ROUTES.some((route) =>
-    pathname.startsWith(route)
+  const isAuthRoute = AUTH_ROUTES.some(
+    (route) => pathname === route || pathname.startsWith(`${route}/`)
   );
 
   // ─── Rota protegida sem token → redirecionar para login ─────

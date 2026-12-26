@@ -236,11 +236,28 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (diasAte > 730) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: 'A data da prova deve estar no máximo a 2 anos (730 dias) de distância.',
+        },
+        { status: 400 }
+      );
+    }
+
     const semanas = Math.floor(diasAte / 7);
     const horasSemana = Math.max(1, Math.min(60, Number(body?.horas_por_semana) || 10));
-    const diasSemana: number[] = Array.isArray(body?.dias_semana) && body.dias_semana.length
-      ? body.dias_semana.map(Number).filter((d: number) => d >= 0 && d <= 6)
-      : [1, 2, 3, 4, 5];
+    const diasFiltrados: number[] = Array.isArray(body?.dias_semana)
+      ? Array.from(
+          new Set(
+            body.dias_semana
+              .map(Number)
+              .filter((d: number) => Number.isInteger(d) && d >= 0 && d <= 6)
+          )
+        )
+      : [];
+    const diasSemana: number[] = diasFiltrados.length > 0 ? diasFiltrados : [1, 2, 3, 4, 5];
 
     // ─── Peso das matérias = calibração oficial do edital ────────
     let vinculosRes: any = await supabase

@@ -52,7 +52,6 @@ export async function GET() {
       {
         status: 'degraded',
         database: 'unreachable',
-        error: err?.message || 'Database connection failed',
         latency_ms: latencia,
         timestamp: new Date().toISOString(),
       },

@@ -158,26 +158,46 @@ export async function PATCH(
     }
 
     const body = await req.json().catch(() => ({}));
-    const statusPermitidos = ['aberto', 'em_andamento', 'respondido', 'resolvido', 'fechado', 'finalizado'];
-    const novoStatus = body?.status;
+    const mapaStatus: Record<string, 'aberto' | 'respondido' | 'finalizado'> = {
+      aberto: 'aberto',
+      respondido: 'respondido',
+      finalizado: 'finalizado',
+      fechado: 'finalizado',
+      resolvido: 'finalizado',
+    };
+    const novoStatus = typeof body?.status === 'string' ? mapaStatus[body.status] : undefined;
 
-    if (!novoStatus || !statusPermitidos.includes(novoStatus)) {
+    if (!novoStatus) {
       return NextResponse.json({ success: false, error: 'Status inválido' }, { status: 400 });
     }
 
-    // Apenas admin pode alterar status para qualquer um; aluno pode fechar o seu próprio chamado
-    if (!ehAdmin && ticket.user_id !== user.id) {
-      return NextResponse.json({ success: false, error: 'Chamado não encontrado' }, { status: 404 });
+    // Apenas admin pode alterar para qualquer status; aluno só pode finalizar o próprio chamado
+    if (!ehAdmin) {
+      if (ticket.user_id !== user.id) {
+        return NextResponse.json({ success: false, error: 'Chamado não encontrado' }, { status: 404 });
+      }
+      if (novoStatus !== 'finalizado') {
+        return NextResponse.json(
+          { success: false, error: 'Você só tem permissão para finalizar seu próprio chamado.' },
+          { status: 403 }
+        );
+      }
+    }
+
+    const updatePayload: Record<string, any> = {
+      status: novoStatus,
+      atualizado_em: new Date().toISOString(),
+    };
+    if (novoStatus === 'finalizado') {
+      updatePayload.finalizado_em = new Date().toISOString();
+      if (ehAdmin) updatePayload.finalizado_por_admin_id = user.id;
     }
 
     const { data: atualizado, error } = await supabase
       .from('tickets')
-      .update({
-        status: novoStatus,
-        atualizado_em: new Date().toISOString(),
-      })
+      .update(updatePayload)
       .eq('id', ticketId)
-      .select('*')
+      .select('id, user_id, titulo, motivo, status, criado_em, atualizado_em, finalizado_em')
       .single();
 
     if (error) throw error;

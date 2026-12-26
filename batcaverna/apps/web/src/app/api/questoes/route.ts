@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase';
 import { getAuthUserFromRequest } from '@/lib/auth';
-import { limparTermoBusca, uuidOuNulo } from '@/lib/seguranca';
+import { inteiroNaFaixa, limparTermoBusca, uuidOuNulo } from '@/lib/seguranca';
 
 const EMOJIS_CONCURSO: Record<string, string> = {
   EEAR: '✈️',
@@ -27,167 +27,187 @@ const CORES_CONCURSO: Record<string, string> = {
   ENEM: '#eab308',
 };
 
-/**
- * GET /api/questoes
- *
- * Filtros (todos opcionais e combináveis):
- *   concurso      sigla, ex.: EEAR   (os cards de concurso linkam por sigla)
- *   concurso_id   UUID
- *   materia       nome, ex.: Matemática
- *   materia_id    UUID
- *   assunto       nome
- *   assunto_id    UUID
- *   ano           2025
- *   dificuldade   facil | medio | dificil
- *   busca         texto livre no enunciado
- *   nao_respondidas=1   esconde o que o usuário já respondeu
- *   comentadas=1        só as que têm gabarito comentado escrito
- *   ordem         recentes | antigas | aleatoria
- *   page, per_page
- */
+const AREAS_VALIDAS = new Set(['linguagens', 'humanas', 'natureza', 'matematica']);
+
 export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
     const supabase = createServerSupabaseClient();
 
-    const page = Math.max(1, parseInt(searchParams.get('page') || '1'));
-    const perPage = Math.min(
-      50,
-      Math.max(1, parseInt(searchParams.get('per_page') || '10'))
-    );
+    const page = inteiroNaFaixa(searchParams.get('page'), 1, 10000, 1);
+    const perPage = inteiroNaFaixa(searchParams.get('per_page'), 1, 50, 10);
 
     // ─── Filtro direto por ID (deep-link do Caderno / Questão do Dia) ───
     const questaoId = uuidOuNulo(searchParams.get('id'));
 
-    // ─── Resolve siglas/nomes para UUID ──────────────────────
-    let concursoId = searchParams.get('concurso_id');
-    const concursoSigla = searchParams.get('concurso');
-    if (!questaoId && !concursoId && concursoSigla && concursoSigla.toLowerCase() !== 'todos') {
-      const { data } = await supabase
-        .from('concursos')
-        .select('id')
-        .ilike('sigla', concursoSigla)
-        .maybeSingle();
-      if (!data) {
+    // ─── Resolve siglas/nomes em PARALELO (economiza round-trips) ──────
+    let concursoId = uuidOuNulo(searchParams.get('concurso_id'));
+    const concursoSigla = searchParams.get('concurso')?.trim();
+    let materiaId = uuidOuNulo(searchParams.get('materia_id'));
+    const materiaNome = searchParams.get('materia')?.trim();
+
+    const [concLookup, matLookup, user] = await Promise.all([
+      !questaoId && !concursoId && concursoSigla && concursoSigla.toLowerCase() !== 'todos'
+        ? supabase
+            .from('concursos')
+            .select('id')
+            .ilike('sigla', concursoSigla.replace(/[\\%_]/g, '\\$&'))
+            .limit(1)
+            .maybeSingle()
+        : Promise.resolve({ data: null, skipped: true } as any),
+      !questaoId && !materiaId && materiaNome && materiaNome.toLowerCase() !== 'todas'
+        ? supabase
+            .from('materias')
+            .select('id')
+            .ilike('nome', materiaNome.replace(/[\\%_]/g, '\\$&'))
+            .limit(1)
+            .maybeSingle()
+        : Promise.resolve({ data: null, skipped: true } as any),
+      !questaoId && searchParams.get('nao_respondidas') === '1'
+        ? getAuthUserFromRequest(req)
+        : Promise.resolve(null),
+    ]);
+
+    if (!concLookup.skipped) {
+      if (!concLookup.data) {
         return NextResponse.json({
           success: true,
           data: { items: [], total: 0, page, per_page: perPage, total_pages: 0 },
         });
       }
-      concursoId = data.id;
+      concursoId = concLookup.data.id;
     }
 
-    let materiaId = searchParams.get('materia_id');
-    const materiaNome = searchParams.get('materia');
-    if (!questaoId && !materiaId && materiaNome && materiaNome.toLowerCase() !== 'todas') {
-      const { data } = await supabase
-        .from('materias')
-        .select('id')
-        .ilike('nome', materiaNome)
-        .maybeSingle();
-      if (!data) {
+    if (!matLookup.skipped) {
+      if (!matLookup.data) {
         return NextResponse.json({
           success: true,
           data: { items: [], total: 0, page, per_page: perPage, total_pages: 0 },
         });
       }
-      materiaId = data.id;
+      materiaId = matLookup.data.id;
     }
 
-    // ─── Monta a consulta ────────────────────────────────────
-    let query = supabase
-      .from('questoes')
-      .select(
-        `
-        id, concurso_id, materia_id, assunto_id,
-        texto_base, enunciado, alternativas,
-        ano, banca, dificuldade, dia_prova,
-        numero_ordem, numero_original,
-        figura_descricao, figura_svg,
-        precisa_resolucao, anulada,
-        explicacao, criado_em,
-        concursos (id, sigla, nome),
-        materias  (id, nome, icone_emoji),
-        assuntos  (id, nome)
-      `,
-        { count: 'exact' }
-      )
-      .not('ativa', 'is', false);
+    // Resolve assunto e respondidas do usuário em paralelo
+    let assuntoId = uuidOuNulo(searchParams.get('assunto_id'));
+    const assuntoNome = searchParams.get('assunto')?.trim();
 
-    if (questaoId) {
-      query = query.eq('id', questaoId);
-    } else {
-      // Exclui por padrão questões anuladas pela banca para os estudantes
-      if (searchParams.get('incluir_anuladas') !== '1') {
-        query = query.or('anulada.is.null,anulada.eq.false');
-      }
+    const [assuntoLookup, respondidasLookup] = await Promise.all([
+      !questaoId && !assuntoId && assuntoNome && assuntoNome.toLowerCase() !== 'todos'
+        ? (() => {
+            let qA = supabase
+              .from('assuntos')
+              .select('id')
+              .ilike('nome', assuntoNome.replace(/[\\%_]/g, '\\$&'))
+              .limit(1);
+            if (materiaId) qA = qA.eq('materia_id', materiaId);
+            return qA.maybeSingle();
+          })()
+        : Promise.resolve({ data: null }),
+      !questaoId && user && searchParams.get('nao_respondidas') === '1'
+        ? supabase
+            .from('user_questao_respostas')
+            .select('questao_id')
+            .eq('user_id', user.id)
+            .order('respondido_em', { ascending: false })
+            .limit(200)
+        : Promise.resolve({ data: null }),
+    ]);
 
-      if (concursoId) query = query.eq('concurso_id', concursoId);
-      if (materiaId) query = query.eq('materia_id', materiaId);
+    if (assuntoLookup.data) assuntoId = assuntoLookup.data.id;
+    const idsRespondidos = respondidasLookup.data
+      ? [...new Set((respondidasLookup.data as any[]).map((r) => r.questao_id))]
+      : [];
 
-      let assuntoId = uuidOuNulo(searchParams.get('assunto_id'));
-      const assuntoNome = searchParams.get('assunto');
-      if (!assuntoId && assuntoNome && assuntoNome.toLowerCase() !== 'todos') {
-        let qAssunto = supabase.from('assuntos').select('id').ilike('nome', assuntoNome);
-        if (materiaId) qAssunto = qAssunto.eq('materia_id', materiaId);
-        const { data: dataAssunto } = await qAssunto.maybeSingle();
-        if (dataAssunto) {
-          assuntoId = dataAssunto.id;
+    const montarConsulta = (incluirFiguraUrl: boolean) => {
+      // Seleciona `tem_comentario` em vez de trafegar o texto completo de `explicacao`
+      // e inclui `vezes_respondida`/`vezes_acertada` + `figura_url`.
+      let query = supabase
+        .from('questoes')
+        .select(
+          `
+          id, concurso_id, materia_id, assunto_id,
+          texto_base, enunciado, alternativas,
+          ano, banca, dificuldade, dia_prova,
+          numero_ordem, numero_original,
+          figura_descricao, figura_svg, ${incluirFiguraUrl ? 'figura_url,' : ''}
+          precisa_resolucao, anulada,
+          tem_comentario, vezes_respondida, vezes_acertada, criado_em,
+          concursos (id, sigla, nome),
+          materias  (id, nome, icone_emoji),
+          assuntos  (id, nome)
+        `,
+          { count: 'exact' }
+        )
+        .eq('ativa', true);
+
+      if (questaoId) {
+        query = query.eq('id', questaoId);
+      } else {
+        if (searchParams.get('incluir_anuladas') !== '1') {
+          query = query.or('anulada.is.null,anulada.eq.false');
+        }
+        if (concursoId) query = query.eq('concurso_id', concursoId);
+        if (materiaId) query = query.eq('materia_id', materiaId);
+        if (assuntoId) query = query.eq('assunto_id', assuntoId);
+
+        const area = searchParams.get('area')?.toLowerCase().trim();
+        if (area && AREAS_VALIDAS.has(area)) {
+          query = query.eq('area_conhecimento', area);
+        }
+
+        const anoStr = searchParams.get('ano');
+        if (anoStr && anoStr !== 'todos') {
+          const anoNum = inteiroNaFaixa(anoStr, 1950, 2100, -1);
+          if (anoNum > 0) query = query.eq('ano', anoNum);
+        }
+
+        const dificuldade = searchParams.get('dificuldade')?.toLowerCase();
+        if (dificuldade && ['facil', 'medio', 'dificil'].includes(dificuldade)) {
+          query = query.eq('dificuldade', dificuldade);
+        }
+
+        const busca = limparTermoBusca(searchParams.get('busca'), 80);
+        if (busca.length >= 3) {
+          query = query.ilike('enunciado', `%${busca}%`);
+        }
+
+        if (searchParams.get('comentadas') === '1') {
+          query = query.eq('tem_comentario', true);
+        }
+
+        if (idsRespondidos.length) {
+          query = query.not('id', 'in', `(${idsRespondidos.join(',')})`);
         }
       }
-      if (assuntoId) query = query.eq('assunto_id', assuntoId);
 
-      const ano = searchParams.get('ano');
-      if (ano && ano !== 'todos') query = query.eq('ano', parseInt(ano));
-
-      const dificuldade = searchParams.get('dificuldade');
-      if (dificuldade && dificuldade !== 'todas') {
-        query = query.eq('dificuldade', dificuldade.toLowerCase());
+      const ordem = searchParams.get('ordem') || 'recentes';
+      if (ordem === 'antigas') {
+        query = query
+          .order('ano', { ascending: true, nullsFirst: false })
+          .order('criado_em', { ascending: true });
+      } else {
+        query = query
+          .order('ano', { ascending: false, nullsFirst: false })
+          .order('criado_em', { ascending: false });
       }
 
-      const busca = limparTermoBusca(searchParams.get('busca'), 80);
-      if (busca.length >= 3) {
-        query = query.ilike('enunciado', `%${busca}%`);
-      }
+      const offset = (page - 1) * perPage;
+      return query.range(offset, offset + perPage - 1);
+    };
 
-      if (searchParams.get('comentadas') === '1') {
-        query = query.not('explicacao', 'is', null);
-      }
-
-      // ─── Esconde o que o usuário já respondeu ────────────────
-      const user = await getAuthUserFromRequest(req);
-      if (user && searchParams.get('nao_respondidas') === '1') {
-        const LIMITE_EXCLUSAO = 200;
-
-        const { data: respondidas } = await supabase
-          .from('user_questao_respostas')
-          .select('questao_id')
-          .eq('user_id', user.id)
-          .order('respondido_em', { ascending: false })
-          .limit(LIMITE_EXCLUSAO);
-
-        const ids = [...new Set((respondidas ?? []).map((r: any) => r.questao_id))];
-        if (ids.length) query = query.not('id', 'in', `(${ids.join(',')})`);
-      }
+    let resQuery: any = await montarConsulta(true);
+    if (
+      resQuery.error &&
+      (resQuery.error.code === '42703' || resQuery.error.message?.includes('figura_url'))
+    ) {
+      resQuery = await montarConsulta(false);
     }
 
-    // ─── Ordenação ───────────────────────────────────────────
-    const ordem = searchParams.get('ordem') || 'recentes';
-    if (ordem === 'antigas') {
-      query = query
-        .order('ano', { ascending: true, nullsFirst: false })
-        .order('criado_em', { ascending: true });
-    } else {
-      query = query
-        .order('ano', { ascending: false, nullsFirst: false })
-        .order('criado_em', { ascending: false });
-    }
+    if (resQuery.error) throw resQuery.error;
+    const data = resQuery.data;
+    const count = resQuery.count;
 
-    const offset = (page - 1) * perPage;
-    const { data, count, error } = await query.range(offset, offset + perPage - 1);
-    if (error) throw error;
-
-    // Formatar itens para atender com precisão o contrato esperado pelo frontend
     const formatados = (data ?? []).map((q: any) => {
       const sigla = (q.concursos?.sigla || '').toUpperCase();
       return {
@@ -203,9 +223,10 @@ export async function GET(req: NextRequest) {
         numero_original: q.numero_original ?? null,
         figura_descricao: q.figura_descricao ?? null,
         figura_svg: q.figura_svg ?? null,
+        figura_url: q.figura_url ?? null,
         precisa_resolucao: q.precisa_resolucao ?? false,
         anulada: q.anulada ?? false,
-        tem_comentario: q.tem_comentario ?? Boolean(q.explicacao),
+        tem_comentario: Boolean(q.tem_comentario),
         vezes_respondida: q.vezes_respondida ?? 0,
         vezes_acertada: q.vezes_acertada ?? 0,
         concursos: q.concursos
