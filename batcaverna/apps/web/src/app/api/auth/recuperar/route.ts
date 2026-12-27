@@ -355,14 +355,16 @@ export async function PUT(req: NextRequest) {
       );
     }
 
-    // ─── 4. Atualizar Senha com PBKDF2 e Desbloquear Conta ───
+    // ─── 4. Atualizar Senha com PBKDF2, Desbloquear Conta e Invalidar Sessões Ativas ───
     const novaSenhaHash = await hashSenha(novaSenha);
+    const sessaoExpiradaAgora = new Date(Date.now() - 1000).toISOString();
     const { error: updateError } = await supabase
       .from('users')
       .update({
         senha_hash: novaSenhaHash,
         tentativas_login_falhas: 0,
         bloqueado_ate: null,
+        sessao_expira_em: sessaoExpiradaAgora,
       })
       .eq('id', user.id);
 

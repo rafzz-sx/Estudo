@@ -1,17 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase';
 import { getAuthUserFromRequest } from '@/lib/auth';
-import { aplicarLimite } from '@/lib/seguranca';
+import { aplicarLimiteAsync } from '@/lib/seguranca';
 
 // ═══════════════════════════════════════════════════════════════
 // POST /api/auth/solicitar-reset — Aluno solicita redefinição de senha
 // ═══════════════════════════════════════════════════════════════
 export async function POST(req: NextRequest) {
   try {
-    // 3 solicitações a cada 30 min
-    const bloqueio = aplicarLimite(req, 'solicitar-reset', 3, 1800);
-    if (bloqueio) return bloqueio;
-
     const user = await getAuthUserFromRequest(req);
     if (!user) {
       return NextResponse.json(
@@ -19,6 +15,10 @@ export async function POST(req: NextRequest) {
         { status: 401 }
       );
     }
+
+    // 3 solicitações a cada 30 min por IP e conta (distribuído via Upstash se configurado)
+    const bloqueio = await aplicarLimiteAsync(req, 'solicitar-reset', 3, 1800, user.id);
+    if (bloqueio) return bloqueio;
 
     const body = await req.json().catch(() => ({}));
     const motivo = String(body?.motivo ?? '').trim().slice(0, 500);

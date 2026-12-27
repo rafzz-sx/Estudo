@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { limparTermoBusca, aplicarLimite } from '@/lib/seguranca';
+import { limparTermoBusca, aplicarLimiteAsync } from '@/lib/seguranca';
 import { createServerSupabaseClient } from '@/lib/supabase';
 import { getAuthUserFromRequest } from '@/lib/auth';
 import { calcularNivel } from '@batcaverna/utils';
@@ -12,14 +12,14 @@ async function getUserFromRequest(req: NextRequest) {
 // GET /api/amizades/buscar-soldados?apelido=nome
 export async function GET(req: NextRequest) {
   try {
-    // 40 buscas a cada 5 min: impede raspagem da lista de usuarios.
-    const bloqueio = aplicarLimite(req, 'buscar-soldados', 40, 300);
-    if (bloqueio) return bloqueio;
-
     const user = await getUserFromRequest(req);
     if (!user) {
       return NextResponse.json({ success: false, error: 'Não autorizado' }, { status: 401 });
     }
+
+    // 40 buscas a cada 5 min: impede raspagem da lista de usuarios.
+    const bloqueio = await aplicarLimiteAsync(req, 'buscar-soldados', 40, 300, user.id);
+    if (bloqueio) return bloqueio;
 
     const { searchParams } = new URL(req.url);
 
@@ -36,13 +36,14 @@ export async function GET(req: NextRequest) {
 
     const supabase = createServerSupabaseClient();
 
-    // 1. Buscar soldados por apelido ou nome
+    // 1. Buscar soldados ativos por apelido ou nome
     const { data: usuarios, error } = await supabase
       .from('users')
       .select(`
         id, nome, apelido, avatar_url, xp_total, nivel_atual,
         user_concurso_favoritos (concursos (sigla))
       `)
+      .eq('ativo', true)
       .or(`apelido.ilike.%${termo}%,nome.ilike.%${termo}%`)
       .limit(10);
 
@@ -76,8 +77,13 @@ export async function GET(req: NextRequest) {
       });
     });
 
-    // 3. Montar resultado formatado com títulos e status de amizade
-    const resultado = usuarios.map((u) => {
+    // 3. Montar resultado formatado (ocultando contas com bloqueio ativo)
+    const resultado = usuarios
+      .filter((u) => {
+        const amizade = mapAmizades.get(u.id);
+        return amizade?.status !== 'bloqueada';
+      })
+      .map((u) => {
       const nivelInfo = calcularNivel(u.xp_total || 0);
       const amizade = mapAmizades.get(u.id);
       const ehVoceMesmo = u.id === user.id;

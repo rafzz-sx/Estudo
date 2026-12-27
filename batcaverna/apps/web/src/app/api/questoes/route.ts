@@ -31,6 +31,14 @@ const AREAS_VALIDAS = new Set(['linguagens', 'humanas', 'natureza', 'matematica'
 
 export async function GET(req: NextRequest) {
   try {
+    const user = await getAuthUserFromRequest(req);
+    if (!user) {
+      return NextResponse.json(
+        { success: false, error: 'Não autorizado' },
+        { status: 401 }
+      );
+    }
+
     const { searchParams } = new URL(req.url);
     const supabase = createServerSupabaseClient();
 
@@ -46,7 +54,7 @@ export async function GET(req: NextRequest) {
     let materiaId = uuidOuNulo(searchParams.get('materia_id'));
     const materiaNome = searchParams.get('materia')?.trim();
 
-    const [concLookup, matLookup, user] = await Promise.all([
+    const [concLookup, matLookup] = await Promise.all([
       !questaoId && !concursoId && concursoSigla && concursoSigla.toLowerCase() !== 'todos'
         ? supabase
             .from('concursos')
@@ -63,9 +71,6 @@ export async function GET(req: NextRequest) {
             .limit(1)
             .maybeSingle()
         : Promise.resolve({ data: null, skipped: true } as any),
-      !questaoId && searchParams.get('nao_respondidas') === '1'
-        ? getAuthUserFromRequest(req)
-        : Promise.resolve(null),
     ]);
 
     if (!concLookup.skipped) {

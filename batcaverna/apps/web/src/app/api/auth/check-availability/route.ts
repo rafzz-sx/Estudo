@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { aplicarLimite } from '@/lib/seguranca';
+import { aplicarLimiteAsync } from '@/lib/seguranca';
 import { createServerSupabaseClient } from '@/lib/supabase';
 
 // ─── Lista abrangente de domínios de e-mails descartáveis e falsos ───
@@ -47,7 +47,7 @@ export async function GET(req: NextRequest) {
     // 30 checagens a cada 5 min por IP. Este endpoint responde se um
     // e-mail ja existe na base: sem limite, vira ferramenta pronta de
     // enumeracao de contas.
-    const bloqueio = aplicarLimite(req, 'disponibilidade', 30, 300);
+    const bloqueio = await aplicarLimiteAsync(req, 'disponibilidade', 30, 300);
     if (bloqueio) return bloqueio;
 
     const { searchParams } = new URL(req.url);
@@ -142,11 +142,13 @@ export async function GET(req: NextRequest) {
         });
       }
 
-      // Verificar duplicidade no banco (case insensitive)
+      // Verificar duplicidade no banco (case insensitive, escapando curingas LIKE _ e %)
+      const apelidoEscapado = cleanValue.replace(/[\\%_]/g, '\\$&');
       const { data: existingApelido, error: apelidoErr } = await supabase
         .from('users')
         .select('id')
-        .ilike('apelido', cleanValue)
+        .ilike('apelido', apelidoEscapado)
+        .limit(1)
         .maybeSingle();
 
       // Se houve erro na query, NÃO dizer que está disponível

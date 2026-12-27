@@ -508,8 +508,9 @@ export async function POST(req: NextRequest) {
       mensagem: 'Questão cadastrada com sucesso!',
     });
   } catch (err: any) {
+    console.error('POST /api/admin/questoes error:', err);
     return NextResponse.json(
-      { success: false, error: err.message || 'Erro ao cadastrar questão.' },
+      { success: false, error: 'Erro ao cadastrar questão.' },
       { status: 500 }
     );
   }
@@ -549,8 +550,9 @@ export async function DELETE(req: NextRequest) {
     const { error } = await supabase.from('questoes').delete().eq('id', id);
 
     if (error) {
+      console.error('DELETE /api/admin/questoes DB error:', error);
       return NextResponse.json(
-        { success: false, error: error.message },
+        { success: false, error: 'Erro ao excluir questão.' },
         { status: 500 }
       );
     }
@@ -571,8 +573,9 @@ export async function DELETE(req: NextRequest) {
       mensagem: 'Questão excluída com sucesso.',
     });
   } catch (err: any) {
+    console.error('DELETE /api/admin/questoes error:', err);
     return NextResponse.json(
-      { success: false, error: err.message || 'Erro ao excluir questão.' },
+      { success: false, error: 'Erro ao excluir questão.' },
       { status: 500 }
     );
   }

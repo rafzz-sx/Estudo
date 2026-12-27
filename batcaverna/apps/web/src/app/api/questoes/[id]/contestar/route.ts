@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase';
 import { getAuthUserFromRequest } from '@/lib/auth';
+import { aplicarLimiteAsync, uuidOuNulo } from '@/lib/seguranca';
 
 /**
  * POST /api/questoes/[id]/contestar — o aluno diz que a questão está errada.
@@ -52,13 +53,24 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { id: questaoId } = await params;
+    const { id: idBruto } = await params;
 
     const user = await getAuthUserFromRequest(req);
     if (!user) {
       return NextResponse.json(
         { success: false, error: 'Não autorizado' },
         { status: 401 }
+      );
+    }
+
+    const bloqueio = await aplicarLimiteAsync(req, 'contestar-questao', 10, 600, user.id);
+    if (bloqueio) return bloqueio;
+
+    const questaoId = uuidOuNulo(idBruto);
+    if (!questaoId) {
+      return NextResponse.json(
+        { success: false, error: 'Questão não encontrada' },
+        { status: 404 }
       );
     }
 
@@ -188,7 +200,7 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { id: questaoId } = await params;
+    const { id: idBruto } = await params;
 
     const user = await getAuthUserFromRequest(req);
     if (!user) {
@@ -196,6 +208,11 @@ export async function GET(
         { success: false, error: 'Não autorizado' },
         { status: 401 }
       );
+    }
+
+    const questaoId = uuidOuNulo(idBruto);
+    if (!questaoId) {
+      return NextResponse.json({ success: true, data: null });
     }
 
     const supabase = createServerSupabaseClient();

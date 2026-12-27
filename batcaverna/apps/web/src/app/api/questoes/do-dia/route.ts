@@ -11,12 +11,19 @@ import { getAuthUserFromRequest } from '@/lib/auth';
  */
 export async function GET(req: NextRequest) {
   try {
-    const supabase = createServerSupabaseClient();
     const user = await getAuthUserFromRequest(req);
+    if (!user) {
+      return NextResponse.json(
+        { success: false, error: 'Não autorizado' },
+        { status: 401 }
+      );
+    }
+
+    const supabase = createServerSupabaseClient();
 
     // Restringe aos concursos favoritos, se houver algum.
     let concursoIds: string[] = [];
-    if (user) {
+    {
       const { data } = await supabase
         .from('user_concurso_favoritos')
         .select('concurso_id')

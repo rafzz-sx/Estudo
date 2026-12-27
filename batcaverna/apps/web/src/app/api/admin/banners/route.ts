@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase';
 import { getAuthUserFromRequest } from '@/lib/auth';
-import { uuidOuNulo } from '@/lib/seguranca';
+import { uuidOuNulo, validarUrlImagemSegura } from '@/lib/seguranca';
 
 async function exigirAdmin(req: NextRequest) {
   const user = await getAuthUserFromRequest(req);
@@ -29,13 +29,15 @@ export async function GET(req: NextRequest) {
       .order('sigla', { ascending: true });
 
     if (error) {
-      return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+      console.error('GET /api/admin/banners DB error:', error);
+      return NextResponse.json({ success: false, error: 'Erro ao carregar banners.' }, { status: 500 });
     }
 
     return NextResponse.json({ success: true, data: data || [] });
   } catch (err: any) {
+    console.error('GET /api/admin/banners error:', err);
     return NextResponse.json(
-      { success: false, error: err.message || 'Erro ao carregar banners.' },
+      { success: false, error: 'Erro ao carregar banners.' },
       { status: 500 }
     );
   }
@@ -65,11 +67,18 @@ export async function PATCH(req: NextRequest) {
     }
 
     const updates: Record<string, any> = {};
-    if (typeof body.imagem_fundo_url === 'string') {
-      updates.imagem_fundo_url = body.imagem_fundo_url.trim() || null;
+    if (body.imagem_fundo_url !== undefined) {
+      const validUrl = validarUrlImagemSegura(body.imagem_fundo_url);
+      if (!validUrl.ok) {
+        return NextResponse.json(
+          { success: false, error: validUrl.erro || 'URL de banner inválida.' },
+          { status: 400 }
+        );
+      }
+      updates.imagem_fundo_url = validUrl.url;
     }
     if (typeof body.frase_curta_card === 'string') {
-      updates.frase_curta_card = body.frase_curta_card.trim() || null;
+      updates.frase_curta_card = body.frase_curta_card.trim().slice(0, 200) || null;
     }
 
     if (Object.keys(updates).length === 0) {
@@ -88,7 +97,8 @@ export async function PATCH(req: NextRequest) {
       .single();
 
     if (error) {
-      return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+      console.error('PATCH /api/admin/banners DB error:', error);
+      return NextResponse.json({ success: false, error: 'Erro ao atualizar banner.' }, { status: 500 });
     }
 
     // Auditoria
@@ -111,8 +121,9 @@ export async function PATCH(req: NextRequest) {
       mensagem: `Banner de ${data?.sigla} atualizado com sucesso!`,
     });
   } catch (err: any) {
+    console.error('PATCH /api/admin/banners error:', err);
     return NextResponse.json(
-      { success: false, error: err.message || 'Erro ao atualizar banner.' },
+      { success: false, error: 'Erro ao atualizar banner.' },
       { status: 500 }
     );
   }

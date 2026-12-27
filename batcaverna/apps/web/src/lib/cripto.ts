@@ -89,7 +89,10 @@ export async function encriptarTexto(texto: string | null | undefined): Promise<
     return `aes256gcm$${ivHex}$${cifradoHex}`;
   } catch (err) {
     console.error('Erro ao encriptar texto:', err);
-    // Em caso extremo de erro na API de criptografia, retorna o texto para não perder dados do usuário
+    // Fail-closed em produção: nunca gravar dado sensível silenciosamente em texto claro
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('Falha ao criptografar conteúdo sensível.');
+    }
     return texto;
   }
 }
@@ -134,10 +137,17 @@ export async function decriptarTexto(valor: string | null | undefined): Promise<
  */
 export async function gerarBlindIndex(termo: string): Promise<string> {
   const normalizado = termo.trim().toLowerCase();
-  const segredo =
+  const segredoEnv =
     process.env.ENCRYPTION_KEY?.trim() ||
-    process.env.JWT_SECRET?.trim() ||
-    'batcaverna-blind-index-key-2026';
+    process.env.JWT_SECRET?.trim();
+
+  if (!segredoEnv && process.env.NODE_ENV === 'production') {
+    throw new Error(
+      '[SEGURANÇA CRÍTICA] ENCRYPTION_KEY ou JWT_SECRET não configurado na produção para blind index.'
+    );
+  }
+
+  const segredo = segredoEnv || 'batcaverna-blind-index-key-dev';
 
   const chaveHmac = await crypto.subtle.importKey(
     'raw',

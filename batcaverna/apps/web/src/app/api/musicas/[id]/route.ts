@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase';
 import { getAuthUserFromRequest } from '@/lib/auth';
+import { uuidOuNulo } from '@/lib/seguranca';
 
 /**
  * DELETE /api/musicas/[id] — remove uma música importada pelo próprio aluno.
@@ -12,10 +13,15 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { id } = await params;
+    const { id: idBruto } = await params;
     const user = await getAuthUserFromRequest(req);
     if (!user) {
       return NextResponse.json({ success: false, error: 'Não autorizado' }, { status: 401 });
+    }
+
+    const id = uuidOuNulo(idBruto);
+    if (!id) {
+      return NextResponse.json({ success: false, error: 'Música não encontrada' }, { status: 404 });
     }
 
     const supabase = createServerSupabaseClient();

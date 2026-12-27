@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase';
 import { getAuthUserFromRequest, gerarCodigosRecuperacaoAdmin, hashToken } from '@/lib/auth';
-import { aplicarLimite } from '@/lib/seguranca';
+import { aplicarLimiteAsync } from '@/lib/seguranca';
 
 async function verificarAdmin(req: NextRequest) {
   const user = await getAuthUserFromRequest(req);
@@ -57,13 +57,13 @@ export async function GET(req: NextRequest) {
 // ═══════════════════════════════════════════════════════════════
 export async function POST(req: NextRequest) {
   try {
-    const bloqueio = aplicarLimite(req, 'admin-gerar-rec-codes', 5, 300);
-    if (bloqueio) return bloqueio;
-
     const admin = await verificarAdmin(req);
     if (!admin) {
       return NextResponse.json({ success: false, error: 'Acesso negado: Administrador obrigatório' }, { status: 403 });
     }
+
+    const bloqueio = await aplicarLimiteAsync(req, 'admin-gerar-rec-codes', 5, 300, admin.id);
+    if (bloqueio) return bloqueio;
 
     const supabase = createServerSupabaseClient();
 

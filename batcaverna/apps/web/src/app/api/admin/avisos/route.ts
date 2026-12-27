@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase';
 import { lerTudo } from '@/lib/contagens';
 import { getAuthUserFromRequest } from '@/lib/auth';
+import { uuidOuNulo } from '@/lib/seguranca';
 
 async function getAdminFromRequest(req: NextRequest) {
   const user = await getAuthUserFromRequest(req);
@@ -214,10 +215,10 @@ export async function DELETE(req: NextRequest) {
     }
 
     const { searchParams } = new URL(req.url);
-    const id = searchParams.get('id');
+    const id = uuidOuNulo(searchParams.get('id'));
     if (!id) {
       return NextResponse.json(
-        { success: false, error: 'Informe o aviso.' },
+        { success: false, error: 'Informe um aviso válido.' },
         { status: 400 }
       );
     }

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase';
 import { lerTudo } from '@/lib/contagens';
 import { getAuthUserFromRequest } from '@/lib/auth';
+import { uuidOuNulo } from '@/lib/seguranca';
 
 /**
  * Gestão de contas pelo painel admin.
@@ -200,7 +201,7 @@ export async function PATCH(req: NextRequest) {
     }
 
     const body = await req.json().catch(() => ({}));
-    const userId: string = String(body?.user_id ?? '');
+    const userId = uuidOuNulo(body?.user_id);
     const acao: string = String(body?.acao ?? '');
     const motivo: string | null = body?.motivo
       ? String(body.motivo).slice(0, 300)
@@ -209,7 +210,7 @@ export async function PATCH(req: NextRequest) {
 
     if (!userId || !ACOES.has(acao)) {
       return NextResponse.json(
-        { success: false, error: 'Informe o usuário e uma ação válida.' },
+        { success: false, error: 'Informe um usuário válido e uma ação válida.' },
         { status: 400 }
       );
     }
@@ -331,14 +332,17 @@ export async function PATCH(req: NextRequest) {
 
     if (error) throw error;
 
-    // Suspender ou desativar deve derrubar a sessão em curso: sem isso o
-    // token de 10 horas continuaria valendo até expirar sozinho.
-    if (['suspender', 'desativar'].includes(acao)) {
-      await supabase.from('refresh_tokens').delete().eq('user_id', userId);
-      await supabase
-        .from('users')
-        .update({ sessao_expira_em: agora })
-        .eq('id', userId);
+    // Suspender, desativar ou rebaixar deve derrubar a sessão em curso imediatamente:
+    // sem isso o token de 10 horas continuaria valendo até expirar sozinho.
+    if (['suspender', 'desativar', 'rebaixar'].includes(acao)) {
+      const expiradaAgora = new Date(Date.now() - 1000).toISOString();
+      await Promise.all([
+        supabase.from('refresh_tokens').delete().eq('user_id', userId),
+        supabase
+          .from('users')
+          .update({ sessao_expira_em: expiradaAgora })
+          .eq('id', userId),
+      ]);
     }
 
     // O usuário precisa saber o que aconteceu com a conta dele.

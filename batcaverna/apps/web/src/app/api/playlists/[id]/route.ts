@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase';
 import { getAuthUserFromRequest } from '@/lib/auth';
-import { uuidOuNulo } from '@/lib/seguranca';
+import { uuidOuNulo, validarUrlImagemSegura } from '@/lib/seguranca';
 
 /** Confere que a playlist existe E pertence a quem está chamando. */
 async function minhaPlaylist(
@@ -113,13 +113,21 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { id } = await params;
+    const { id: idBruto } = await params;
 
     const user = await getAuthUserFromRequest(req);
     if (!user) {
       return NextResponse.json(
         { success: false, error: 'Não autorizado' },
         { status: 401 }
+      );
+    }
+
+    const id = uuidOuNulo(idBruto);
+    if (!id) {
+      return NextResponse.json(
+        { success: false, error: 'Playlist não encontrada' },
+        { status: 404 }
       );
     }
 
@@ -148,13 +156,21 @@ export async function PATCH(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { id } = await params;
+    const { id: idBruto } = await params;
 
     const user = await getAuthUserFromRequest(req);
     if (!user) {
       return NextResponse.json(
         { success: false, error: 'Não autorizado' },
         { status: 401 }
+      );
+    }
+
+    const id = uuidOuNulo(idBruto);
+    if (!id) {
+      return NextResponse.json(
+        { success: false, error: 'Playlist não encontrada' },
+        { status: 404 }
       );
     }
 
@@ -185,7 +201,14 @@ export async function PATCH(
     }
 
     if (body?.capa_url !== undefined) {
-      updates.capa_url = body.capa_url ? String(body.capa_url).trim() : null;
+      const capaValidada = validarUrlImagemSegura(body.capa_url);
+      if (!capaValidada.ok) {
+        return NextResponse.json(
+          { success: false, error: capaValidada.erro || 'URL da capa inválida.' },
+          { status: 400 }
+        );
+      }
+      updates.capa_url = capaValidada.url;
     }
 
     if (Object.keys(updates).length === 0) {

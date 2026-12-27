@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase';
 import { getAuthUserFromRequest } from '@/lib/auth';
+import { uuidOuNulo } from '@/lib/seguranca';
 
 /** Quantas insígnias cabem no mini-perfil. */
 const MAX_EXIBIDAS = 3;
@@ -39,7 +40,12 @@ export async function GET(req: NextRequest) {
       .eq('id', user.id)
       .maybeSingle();
 
-    const ehFundadorExclusivo = !!(usuarioAtual?.email && usuarioAtual.email.toLowerCase().trim() === 'raf4biel.venafro@gmail.com');
+    const fundadorEmail = (process.env.ADMIN_BOOTSTRAP_EMAIL || 'raf4biel.venafro@gmail.com')
+      .toLowerCase()
+      .trim();
+    const ehFundadorExclusivo = !!(
+      usuarioAtual?.email && usuarioAtual.email.toLowerCase().trim() === fundadorEmail
+    );
     const badgeFundador = (catalogo ?? []).find((b) => b.nome === 'Fundador');
 
     const porId = new Map((minhas ?? []).map((b) => [b.badge_id, b]));
@@ -115,7 +121,15 @@ export async function PATCH(req: NextRequest) {
     }
 
     const body = await req.json().catch(() => ({}));
-    const pedidas: string[] = Array.isArray(body?.exibir) ? body.exibir : [];
+    const pedidas: string[] = Array.isArray(body?.exibir)
+      ? Array.from(
+          new Set(
+            body.exibir
+              .map((item: unknown) => uuidOuNulo(item))
+              .filter((id: string | null): id is string => Boolean(id))
+          )
+        )
+      : [];
 
     if (pedidas.length > MAX_EXIBIDAS) {
       return NextResponse.json(

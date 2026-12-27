@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase';
 import { getAuthUserFromRequest } from '@/lib/auth';
+import { aplicarLimiteAsync, limparTexto, uuidOuNulo } from '@/lib/seguranca';
+import { encriptarTexto } from '@/lib/cripto';
 
 // POST /api/chat/grupos — Criar um grupo de estudo
 export async function POST(req: NextRequest) {
@@ -10,22 +12,30 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'Não autorizado' }, { status: 401 });
     }
 
-    const body = await req.json().catch(() => ({}));
-    const { nome, participante_ids } = body as {
-      nome?: string;
-      participante_ids?: string[];
-    };
+    const bloqueio = await aplicarLimiteAsync(req, 'chat-criar-grupo', 5, 600, user.id);
+    if (bloqueio) return bloqueio;
 
-    if (!nome?.trim()) {
+    const body = await req.json().catch(() => ({}));
+    const nomeLimpo = limparTexto(body?.nome, 100);
+    const rawIds = Array.isArray(body?.participante_ids) ? body.participante_ids : [];
+    const participante_ids = Array.from(
+      new Set(
+        rawIds
+          .map((item: unknown) => uuidOuNulo(item))
+          .filter((id: string | null): id is string => Boolean(id) && id !== user.id)
+      )
+    );
+
+    if (!nomeLimpo) {
       return NextResponse.json(
         { success: false, error: 'Nome do grupo é obrigatório' },
         { status: 400 }
       );
     }
 
-    if (!participante_ids || participante_ids.length === 0) {
+    if (participante_ids.length === 0) {
       return NextResponse.json(
-        { success: false, error: 'Adicione pelo menos 1 amigo ao grupo' },
+        { success: false, error: 'Adicione pelo menos 1 amigo válido ao grupo' },
         { status: 400 }
       );
     }
@@ -69,7 +79,7 @@ export async function POST(req: NextRequest) {
         user_id_a: user.id,
         user_id_b: participante_ids[0] || user.id, // satisfaz a foreign key/not null no schema original
         tipo: 'grupo',
-        nome_grupo: nome.trim().slice(0, 100),
+        nome_grupo: nomeLimpo,
         criador_id: user.id,
       })
       .select('id')
@@ -104,17 +114,19 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 3. Mensagem do sistema no grupo
+    // 3. Mensagem do sistema no grupo (cifrada em repouso como as demais mensagens)
+    const msgSistema = `📢 Grupo "${nomeLimpo}" criado! Bora estudar juntos! ⚔️`;
+    const msgSistemaCifrada = await encriptarTexto(msgSistema);
     await supabase.from('mensagem_chat').insert({
       conversa_id: conversa.id,
       autor_id: user.id,
       tipo: 'texto',
-      conteudo_texto: `📢 Grupo "${nome.trim()}" criado! Bora estudar juntos! ⚔️`,
+      conteudo_texto: msgSistemaCifrada || msgSistema,
     });
 
     return NextResponse.json({
       success: true,
-      data: { conversa_id: conversa.id, nome: nome.trim() },
+      data: { conversa_id: conversa.id, nome: nomeLimpo },
     }, { status: 201 });
   } catch (err) {
     console.error('POST /api/chat/grupos error:', err);

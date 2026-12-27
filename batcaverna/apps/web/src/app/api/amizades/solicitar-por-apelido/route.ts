@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase';
 import { getAuthUserFromRequest } from '@/lib/auth';
+import { aplicarLimiteAsync } from '@/lib/seguranca';
 
 async function getUserFromRequest(req: NextRequest) {
   // Aceita cookie (navegador) e header Bearer (app/mobile).
@@ -15,8 +16,11 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'Não autorizado' }, { status: 401 });
     }
 
-    const { apelido } = await req.json();
-    const apelidoTrim = apelido?.trim();
+    const bloqueio = await aplicarLimiteAsync(req, 'amizade-solicitar-apelido', 20, 300, user.id);
+    if (bloqueio) return bloqueio;
+
+    const body = await req.json().catch(() => ({}));
+    const apelidoTrim = typeof body?.apelido === 'string' ? body.apelido.trim().slice(0, 40) : '';
 
     if (!apelidoTrim) {
       return NextResponse.json(
@@ -27,11 +31,14 @@ export async function POST(req: NextRequest) {
 
     const supabase = createServerSupabaseClient();
 
-    // 1. Buscar usuário pelo apelido (case-insensitive)
+    // 1. Buscar usuário ativo pelo apelido (case-insensitive, escapando curingas LIKE _ e %)
+    const apelidoEscapado = apelidoTrim.replace(/[\\%_]/g, '\\$&');
     const { data: target, error: searchErr } = await supabase
       .from('users')
       .select('id, nome, apelido, avatar_url, nivel_atual')
-      .ilike('apelido', apelidoTrim)
+      .eq('ativo', true)
+      .ilike('apelido', apelidoEscapado)
+      .limit(1)
       .maybeSingle();
 
     if (searchErr || !target) {

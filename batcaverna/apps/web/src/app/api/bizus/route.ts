@@ -14,23 +14,30 @@ import { getAuthUserFromRequest } from '@/lib/auth';
  */
 export async function GET(req: NextRequest) {
   try {
+    const user = await getAuthUserFromRequest(req);
+    if (!user) {
+      return NextResponse.json(
+        { success: false, error: 'Não autorizado' },
+        { status: 401 }
+      );
+    }
+
     const { searchParams } = new URL(req.url);
     const supabase = createServerSupabaseClient();
-    const user = await getAuthUserFromRequest(req);
 
-    const page = Math.max(1, parseInt(searchParams.get('page') || '1'));
+    const page = Math.max(1, parseInt(searchParams.get('page') || '1') || 1);
     const perPage = Math.min(
       100,
-      Math.max(1, parseInt(searchParams.get('per_page') || '30'))
+      Math.max(1, parseInt(searchParams.get('per_page') || '30') || 30)
     );
 
     // ─── Resolve matéria por nome ou pelo concurso ───────────
     let materiaIds: string[] | null = null;
     let concursoId: string | null = null;
 
-    const materiaId = searchParams.get('materia_id');
-    const materiaNome = searchParams.get('materia');
-    const concursoSigla = searchParams.get('concurso');
+    const materiaId = uuidOuNulo(searchParams.get('materia_id'));
+    const materiaNome = searchParams.get('materia')?.trim();
+    const concursoSigla = searchParams.get('concurso')?.trim();
 
     if (materiaId) {
       materiaIds = [materiaId];
@@ -38,14 +45,14 @@ export async function GET(req: NextRequest) {
       const { data } = await supabase
         .from('materias')
         .select('id')
-        .ilike('nome', materiaNome)
+        .ilike('nome', materiaNome.replace(/[\\%_]/g, '\\$&'))
         .maybeSingle();
       materiaIds = data ? [data.id] : [];
     } else if (concursoSigla && concursoSigla.toLowerCase() !== 'todos') {
       const { data: concurso } = await supabase
         .from('concursos')
         .select('id')
-        .ilike('sigla', concursoSigla)
+        .ilike('sigla', concursoSigla.replace(/[\\%_]/g, '\\$&'))
         .maybeSingle();
 
       if (concurso) {

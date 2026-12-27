@@ -254,13 +254,25 @@ export async function POST(req: NextRequest) {
     const accessToken = await generateAccessToken(newUser.id, newUser.role);
     const refreshToken = generateRefreshToken();
     const hashedRefresh = await hashToken(refreshToken);
+    const duracaoAcesso = parseInt(process.env.JWT_ACCESS_EXPIRATION || '36000');
+    const agoraIso = new Date().toISOString();
+    const sessaoExpiraEm = new Date(Date.now() + duracaoAcesso * 1000).toISOString();
 
-    await supabase.from('refresh_tokens').insert({
-      user_id: newUser.id,
-      token_hash: hashedRefresh,
-      dispositivo: 'web',
-      expira_em: getRefreshTokenExpiry().toISOString(),
-    });
+    await Promise.all([
+      supabase.from('refresh_tokens').insert({
+        user_id: newUser.id,
+        token_hash: hashedRefresh,
+        dispositivo: 'web',
+        expira_em: getRefreshTokenExpiry().toISOString(),
+      }),
+      supabase
+        .from('users')
+        .update({
+          ultimo_login_em: agoraIso,
+          sessao_expira_em: sessaoExpiraEm,
+        })
+        .eq('id', newUser.id),
+    ]);
 
     // ─── 9. Retornar resposta e SETAR COOKIES DE SESSÃO ────────
     const response = NextResponse.json({

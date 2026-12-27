@@ -170,12 +170,18 @@ export async function verificarSenha(
 export async function verifyAccessToken(token: string): Promise<{
   sub: string;
   role: string;
+  iat?: number;
 } | null> {
   try {
     const { payload } = await jwtVerify(token, JWT_SECRET, {
       issuer: 'batcaverna',
     });
-    return { sub: payload.sub as string, role: payload.role as string };
+    if (typeof payload.sub !== 'string' || !payload.sub) return null;
+    return {
+      sub: payload.sub,
+      role: typeof payload.role === 'string' ? payload.role : 'user',
+      iat: typeof payload.iat === 'number' ? payload.iat : undefined,
+    };
   } catch {
     return null;
   }
@@ -261,8 +267,13 @@ export function gerarCodigosRecuperacaoAdmin(quantidade = 8): string[] {
 
 
 /**
- * Extrai e valida o usuário autenticado da requisição
- * Suporta tanto o header Authorization: Bearer <token> quanto o cookie bat_access_token
+ * Extrai e valida o usuário autenticado da requisição.
+ * Suporta tanto o header Authorization: Bearer <token> quanto o cookie bat_access_token.
+ *
+ * Além de validar a assinatura JWT, confirma no banco o estado real da conta:
+ * - bloqueia imediatamente contas desativadas (`ativo = false`) ou suspensas (`suspenso_ate > agora`);
+ * - respeita revogação forçada de sessão (`sessao_expira_em <= agora`, ex.: banimento, rebaixamento ou reset de senha);
+ * - devolve sempre o `role` atualizado do banco (nunca um claim obsoleto do token).
  */
 export async function getAuthUserFromRequest(req: any): Promise<{
   id: string;
@@ -273,23 +284,59 @@ export async function getAuthUserFromRequest(req: any): Promise<{
   // 1. Tentar ler do Header Authorization
   const authHeader = req.headers?.get?.('Authorization') || req.headers?.get?.('authorization');
   if (authHeader && authHeader.startsWith('Bearer ')) {
-    token = authHeader.replace('Bearer ', '');
+    token = authHeader.slice(7).trim();
   }
 
-  // 2. Tentar ler do Cookie bat_access_token
+  // 2. Tentar ler do Cookie bat_access_token (com fronteira estrita de nome)
   if (!token) {
     if (typeof req.cookies?.get === 'function') {
       token = req.cookies.get('bat_access_token')?.value;
     }
     if (!token && req.headers?.get) {
       const cookieStr = req.headers.get('cookie') || '';
-      const match = cookieStr.match(/bat_access_token=([^;]+)/);
-      if (match) token = match[1];
+      const match = cookieStr.match(/(?:^|;\s*)bat_access_token=([^;]+)/);
+      if (match) {
+        try {
+          token = decodeURIComponent(match[1].trim());
+        } catch {
+          token = match[1].trim();
+        }
+      }
     }
   }
 
   if (!token) return null;
 
   const payload = await verifyAccessToken(token);
-  return payload ? { id: payload.sub, role: payload.role } : null;
+  if (!payload) return null;
+
+  // 3. Confirmação de estado ativo, suspensão, expiração forçada e cargo atual no banco
+  try {
+    const { createServerSupabaseClient } = await import('@/lib/supabase');
+    const supabase = createServerSupabaseClient();
+    const { data: dbUser, error } = await supabase
+      .from('users')
+      .select('id, role, ativo, suspenso_ate, sessao_expira_em')
+      .eq('id', payload.sub)
+      .maybeSingle();
+
+    if (error || !dbUser) return null;
+    if (dbUser.ativo === false) return null;
+
+    const agoraMs = Date.now();
+    if (dbUser.suspenso_ate && new Date(dbUser.suspenso_ate).getTime() > agoraMs) {
+      return null;
+    }
+    if (dbUser.sessao_expira_em && new Date(dbUser.sessao_expira_em).getTime() <= agoraMs) {
+      return null;
+    }
+
+    return {
+      id: dbUser.id,
+      role: typeof dbUser.role === 'string' ? dbUser.role : 'user',
+    };
+  } catch (err) {
+    console.error('[AUTH] Falha ao validar estado da conta no banco:', err);
+    return null;
+  }
 }

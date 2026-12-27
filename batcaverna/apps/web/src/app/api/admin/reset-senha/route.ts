@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase';
 import { getAuthUserFromRequest, hashSenha } from '@/lib/auth';
-import { aplicarLimite } from '@/lib/seguranca';
+import { aplicarLimiteAsync, uuidOuNulo } from '@/lib/seguranca';
 import crypto from 'crypto';
 
 // ═══════════════════════════════════════════════════════════════
@@ -86,9 +86,6 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const bloqueio = aplicarLimite(req, 'admin-reset', 20, 300);
-    if (bloqueio) return bloqueio;
-
     const admin = await verificarAdmin(req);
     if (!admin) {
       return NextResponse.json(
@@ -97,12 +94,16 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const body = await req.json();
-    const { solicitacao_id, user_id } = body;
+    const bloqueio = await aplicarLimiteAsync(req, 'admin-reset', 20, 300, admin.id);
+    if (bloqueio) return bloqueio;
+
+    const body = await req.json().catch(() => ({}));
+    const solicitacao_id = uuidOuNulo(body?.solicitacao_id);
+    const user_id = uuidOuNulo(body?.user_id);
 
     if (!solicitacao_id && !user_id) {
       return NextResponse.json(
-        { success: false, error: 'ID da solicitação ou do usuário é obrigatório' },
+        { success: false, error: 'ID válido da solicitação ou do usuário é obrigatório' },
         { status: 400 }
       );
     }
@@ -111,12 +112,12 @@ export async function POST(req: NextRequest) {
 
     // Determinar o user_id alvo
     let targetUserId = user_id;
-    if (solicitacao_id && !user_id) {
+    if (solicitacao_id && !targetUserId) {
       const { data: sol } = await supabase
         .from('solicitacoes_reset_senha')
         .select('user_id')
         .eq('id', solicitacao_id)
-        .single();
+        .maybeSingle();
 
       if (!sol) {
         return NextResponse.json(
@@ -127,21 +128,59 @@ export async function POST(req: NextRequest) {
       targetUserId = sol.user_id;
     }
 
-    // Gerar senha temporária segura (8 caracteres legíveis)
+    if (!targetUserId) {
+      return NextResponse.json(
+        { success: false, error: 'Usuário alvo não identificado' },
+        { status: 400 }
+      );
+    }
+
+    // Buscar info do usuário alvo e impedir reset de outro administrador por esta rota
+    const { data: userInfo } = await supabase
+      .from('users')
+      .select('id, nome, apelido, email, role')
+      .eq('id', targetUserId)
+      .maybeSingle();
+
+    if (!userInfo) {
+      return NextResponse.json(
+        { success: false, error: 'Usuário não encontrado' },
+        { status: 404 }
+      );
+    }
+
+    if (userInfo.role === 'admin' && userInfo.id !== admin.id) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: 'Não é permitido redefinir a senha de outro administrador por esta rota.',
+        },
+        { status: 403 }
+      );
+    }
+
+    // Gerar senha temporária segura (12 caracteres legíveis)
     const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789!@#';
     let senhaTemporaria = '';
-    const randomBytes = crypto.randomBytes(8);
-    for (let i = 0; i < 8; i++) {
+    const randomBytes = crypto.randomBytes(12);
+    for (let i = 0; i < 12; i++) {
       senhaTemporaria += chars[randomBytes[i] % chars.length];
     }
 
     // Hash PBKDF2 da nova senha
     const novoHash = await hashSenha(senhaTemporaria);
+    const agoraIso = new Date().toISOString();
+    const sessaoExpirada = new Date(Date.now() - 1000).toISOString();
 
-    // Atualizar senha do usuário
+    // Atualizar senha, limpar bloqueio de força bruta e invalidar sessão ativa anterior
     const { error: updateErr } = await supabase
       .from('users')
-      .update({ senha_hash: novoHash })
+      .update({
+        senha_hash: novoHash,
+        tentativas_login_falhas: 0,
+        bloqueado_ate: null,
+        sessao_expira_em: sessaoExpirada,
+      })
       .eq('id', targetUserId);
 
     if (updateErr) {
@@ -152,31 +191,39 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Marcar solicitação como resolvida (se houver)
-    if (solicitacao_id) {
-      await supabase
-        .from('solicitacoes_reset_senha')
-        .update({
-          status: 'resolvida',
-          resolvida_por: admin.id,
-          resolvida_em: new Date().toISOString(),
-        })
-        .eq('id', solicitacao_id);
-    }
-
-    // Buscar info do usuário para exibir ao admin
-    const { data: userInfo } = await supabase
-      .from('users')
-      .select('nome, apelido, email')
-      .eq('id', targetUserId)
-      .single();
+    // Revogar refresh tokens, resolver solicitação (se houver) e registrar auditoria
+    await Promise.allSettled([
+      supabase.from('refresh_tokens').delete().eq('user_id', targetUserId),
+      ...(solicitacao_id
+        ? [
+            supabase
+              .from('solicitacoes_reset_senha')
+              .update({
+                status: 'resolvida',
+                resolvida_por: admin.id,
+                resolvida_em: agoraIso,
+              })
+              .eq('id', solicitacao_id),
+          ]
+        : []),
+      supabase.from('admin_audit_log').insert({
+        admin_id: admin.id,
+        acao: 'reset_senha_usuario',
+        entidade_afetada: 'users',
+        entidade_id: targetUserId,
+        detalhes: {
+          solicitacao_id: solicitacao_id || null,
+          user_apelido: userInfo.apelido || null,
+        },
+      }),
+    ]);
 
     return NextResponse.json({
       success: true,
       data: {
         senha_temporaria: senhaTemporaria,
-        user_nome: userInfo?.nome || '',
-        user_email: userInfo?.email || '',
+        user_nome: userInfo.nome || '',
+        user_email: userInfo.email || '',
       },
       message: `✅ Senha redefinida! Envie a senha temporária para o aluno: ${senhaTemporaria}`,
     });

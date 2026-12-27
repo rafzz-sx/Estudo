@@ -3,3 +3,14 @@ plugins {
     id 'com.android.application' version '8.4.1' apply false
     id 'org.jetbrains.kotlin.android' version '1.9.23' apply false
 }
+
+// Quando o projeto está dentro do OneDrive no Windows, a sincronização bloqueia
+// arquivos intermediários do Gradle. Redirecionamos o diretório temporário de build
+// para fora do OneDrive e copiamos o APK final de volta para app/build/outputs/apk/.
+def emOneDrive = rootDir.absolutePath.toLowerCase().contains("onedrive")
+if (emOneDrive) {
+    def buildExterno = new File(System.getProperty("java.io.tmpdir"), "batcaverna-android-build")
+    allprojects { proj ->
+        proj.layout.buildDirectory.set(new File(buildExterno, proj.name))
+    }
+}

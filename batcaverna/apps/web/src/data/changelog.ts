@@ -4,7 +4,7 @@ import type { ReleaseItem } from '@batcaverna/types';
  * VERSÃO ATUAL DA PLATAFORMA BATCAVERNA
  * Esta é a ÚNICA constante de referência da versão do aplicativo web.
  */
-export const CURRENT_APP_VERSION = '3.10.1';
+export const CURRENT_APP_VERSION = '3.10.2';
 
 /**
  * HISTÓRICO CANÔNICO DE ATUALIZAÇÕES DA BATCAVERNA
@@ -17,6 +17,34 @@ export const CURRENT_APP_VERSION = '3.10.1';
  * - 'pequena': Muda o 3º número da direita (v3.5.X) -> 🛠️ Pequena Atualização (Ajustes, design, correções)
  */
 export const CHANGELOG_HISTORY: ReleaseItem[] = [
+  {
+    versao: '3.10.2',
+    dataLancamento: '2026-12-27T10:30:00-03:00',
+    titulo: 'App Android 100% Nativo (Fase 1) & Blindagem Geral de Segurança',
+    resumo:
+      'Estreia do novo aplicativo Android nativo da BatCaverna construído em Kotlin e Jetpack Compose — muito mais rápido, com navegação por abas nativa, zoom com pinça nas figuras das provas e feedback tátil — além de uma rodada completa de reforço de segurança nas contas, sessões e APIs.',
+    destaque: true,
+    impacto: 'minor',
+    classificacao: 'atualizacao',
+    alteracoes: [
+      {
+        id: 'app-android-nativo-fase1',
+        tipo: 'novo',
+        titulo: 'Novo Aplicativo Android 100% Nativo (Kotlin + Jetpack Compose)',
+        descricao:
+          'O aplicativo deixou de ser apenas um espelhamento do site e agora traz telas nativas fluidas para Login/Cadastro, Dashboard, Banco de Questões com zoom por pinça e vibração tátil, Simulados cronometrados com TRI, Ranking, Concursos e Perfil com sessão criptografada no aparelho.',
+        tag: 'App Android Nativo',
+      },
+      {
+        id: 'blindagem-sessao-seguranca',
+        tipo: 'melhoria',
+        titulo: 'Blindagem Avançada de Conta, Sessões e Privacidade',
+        descricao:
+          'Reforçamos a proteção dos cookies de sessão, rotação automática de tokens, validação de origem nas requisições, proteção extra contra conteúdo malicioso em figuras e atualização das bibliotecas centrais da plataforma.',
+        tag: 'Segurança & Privacidade',
+      },
+    ],
+  },
   {
     versao: '3.10.1',
     dataLancamento: '2026-12-26T11:25:00-03:00',

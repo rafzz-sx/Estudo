@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase';
 import { getAuthUserFromRequest } from '@/lib/auth';
+import { uuidOuNulo } from '@/lib/seguranca';
 
 async function getUserFromRequest(req: NextRequest) {
   // Aceita cookie (navegador) e header Bearer (app/mobile).
@@ -16,7 +17,9 @@ export async function PUT(
     const user = await getUserFromRequest(req);
     if (!user) return NextResponse.json({ success: false, error: 'Não autorizado' }, { status: 401 });
 
-    const { id } = await params;
+    const { id: idBruto } = await params;
+    const id = uuidOuNulo(idBruto);
+    if (!id) return NextResponse.json({ success: false, error: 'Notificação inválida' }, { status: 400 });
     const supabase = createServerSupabaseClient();
 
     const { error } = await supabase

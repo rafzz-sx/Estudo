@@ -341,8 +341,9 @@ export async function POST(req: NextRequest) {
         .single();
 
       if (retryErr) {
+        console.error('POST /api/admin/lacunas-teoria DB error:', retryErr);
         return NextResponse.json(
-          { success: false, error: retryErr.message },
+          { success: false, error: 'Erro ao salvar teoria no banco de dados.' },
           { status: 500 }
         );
       }
@@ -378,8 +379,9 @@ export async function POST(req: NextRequest) {
       mensagem: `Teoria de "${assunto.nome}" publicada com sucesso!`,
     });
   } catch (err: any) {
+    console.error('POST /api/admin/lacunas-teoria error:', err);
     return NextResponse.json(
-      { success: false, error: err.message || 'Erro ao salvar teoria.' },
+      { success: false, error: 'Erro ao salvar teoria.' },
       { status: 500 }
     );
   }

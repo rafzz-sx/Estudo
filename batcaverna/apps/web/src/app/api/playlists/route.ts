@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase';
 import { getAuthUserFromRequest } from '@/lib/auth';
+import { aplicarLimiteAsync, validarUrlImagemSegura } from '@/lib/seguranca';
 
 /** GET /api/playlists — playlists do usuário, com as faixas de cada uma. */
 export async function GET(req: NextRequest) {
@@ -72,12 +73,23 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const bloqueio = await aplicarLimiteAsync(req, 'playlists-criar', 15, 300, user.id);
+    if (bloqueio) return bloqueio;
+
     const body = await req.json().catch(() => ({}));
     const nome = String(body?.nome ?? '').trim();
 
     if (nome.length < 2 || nome.length > 80) {
       return NextResponse.json(
         { success: false, error: 'O nome da playlist deve ter entre 2 e 80 caracteres.' },
+        { status: 400 }
+      );
+    }
+
+    const capaValidada = validarUrlImagemSegura(body?.capa_url);
+    if (!capaValidada.ok) {
+      return NextResponse.json(
+        { success: false, error: capaValidada.erro || 'URL da capa inválida.' },
         { status: 400 }
       );
     }
@@ -90,7 +102,7 @@ export async function POST(req: NextRequest) {
         user_id: user.id,
         nome,
         descricao: body?.descricao ? String(body.descricao).slice(0, 200) : null,
-        capa_url: body?.capa_url ? String(body.capa_url).trim() : null,
+        capa_url: capaValidada.url,
       })
       .select()
       .single();

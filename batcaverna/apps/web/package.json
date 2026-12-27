@@ -1,6 +1,6 @@
 {
   "name": "@batcaverna/web",
-  "version": "3.10.1",
+  "version": "3.10.2",
   "private": true,
   "scripts": {
     "dev": "next dev --turbopack --port 3000",
@@ -15,8 +15,8 @@
     "jose": "^6.2.10",
     "katex": "^0.18.7",
     "lucide-react": "^0.460.0",
-    "next": "16.3.3",
-    "nodemailer": "^10.0.16",
+    "next": "16.5.3",
+    "nodemailer": "^11.4.1",
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "recharts": "^2.15.0",
@@ -30,7 +30,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
-    "eslint-config-next": "16.3.3",
+    "eslint-config-next": "16.5.3",
     "tailwindcss": "^4",
     "typescript": "^5"
   }

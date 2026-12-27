@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { limparTermoBusca } from '@/lib/seguranca';
+import {
+  aplicarLimiteAsync,
+  limparTermoBusca,
+  validarUrlImagemSegura,
+} from '@/lib/seguranca';
 import { createServerSupabaseClient } from '@/lib/supabase';
 import { getAuthUserFromRequest } from '@/lib/auth';
 import { extrairVideoIdYouTube } from '@/stores/player-store';
@@ -13,9 +17,16 @@ import { extrairVideoIdYouTube } from '@/stores/player-store';
  */
 export async function GET(req: NextRequest) {
   try {
+    const user = await getAuthUserFromRequest(req);
+    if (!user) {
+      return NextResponse.json(
+        { success: false, error: 'Não autorizado' },
+        { status: 401 }
+      );
+    }
+
     const { searchParams } = new URL(req.url);
     const supabase = createServerSupabaseClient();
-    const user = await getAuthUserFromRequest(req);
 
     const busca = limparTermoBusca(searchParams.get('busca'));
     const soFavoritas = searchParams.get('favoritas') === '1';
@@ -119,6 +130,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const bloqueio = await aplicarLimiteAsync(req, 'musicas-criar', 20, 300, user.id);
+    if (bloqueio) return bloqueio;
+
     const body = await req.json().catch(() => ({}));
     let { titulo, artista, album, capa_url, audio_url, duracao_segundos, genero, fonte, fonte_id } = body;
 
@@ -130,6 +144,12 @@ export async function POST(req: NextRequest) {
     }
 
     let urlStr = String(audio_url).trim();
+    if (urlStr.length > 2048) {
+      return NextResponse.json(
+        { success: false, error: 'URL do áudio longa demais.' },
+        { status: 400 }
+      );
+    }
 
     // Detecção inteligente de YouTube se o usuário colou um link do YouTube
     const ytIdDetectado = extrairVideoIdYouTube(urlStr);
@@ -150,14 +170,24 @@ export async function POST(req: NextRequest) {
           { status: 400 }
         );
       }
-      if (!['http:', 'https:'].includes(url.protocol)) {
+      if (url.protocol !== 'https:') {
         return NextResponse.json(
-          { success: false, error: 'A URL do áudio precisa ser http ou https.' },
+          { success: false, error: 'A URL do áudio precisa usar HTTPS seguro.' },
           { status: 400 }
         );
       }
       urlStr = url.toString();
     }
+
+    // Validação rigorosa de capa_url (bloqueia javascript:, data:, http:, etc.)
+    const capaValidada = validarUrlImagemSegura(capa_url);
+    if (!capaValidada.ok) {
+      return NextResponse.json(
+        { success: false, error: capaValidada.erro || 'URL da capa inválida.' },
+        { status: 400 }
+      );
+    }
+    capa_url = capaValidada.url;
 
     const supabase = createServerSupabaseClient();
 

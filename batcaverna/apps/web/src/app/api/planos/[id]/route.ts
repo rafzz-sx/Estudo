@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase';
 import { getAuthUserFromRequest } from '@/lib/auth';
+import { uuidOuNulo } from '@/lib/seguranca';
 
 async function meuPlano(
   supabase: ReturnType<typeof createServerSupabaseClient>,
@@ -25,13 +26,21 @@ export async function PATCH(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { id } = await params;
+    const { id: idBruto } = await params;
 
     const user = await getAuthUserFromRequest(req);
     if (!user) {
       return NextResponse.json(
         { success: false, error: 'Não autorizado' },
         { status: 401 }
+      );
+    }
+
+    const id = uuidOuNulo(idBruto);
+    if (!id) {
+      return NextResponse.json(
+        { success: false, error: 'Plano não encontrado' },
+        { status: 404 }
       );
     }
 
@@ -44,10 +53,10 @@ export async function PATCH(
     }
 
     const body = await req.json().catch(() => ({}));
-    const itemId = String(body?.item_id ?? '');
+    const itemId = uuidOuNulo(body?.item_id);
     if (!itemId) {
       return NextResponse.json(
-        { success: false, error: 'Informe a tarefa.' },
+        { success: false, error: 'Informe uma tarefa válida.' },
         { status: 400 }
       );
     }
@@ -79,13 +88,21 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { id } = await params;
+    const { id: idBruto } = await params;
 
     const user = await getAuthUserFromRequest(req);
     if (!user) {
       return NextResponse.json(
         { success: false, error: 'Não autorizado' },
         { status: 401 }
+      );
+    }
+
+    const id = uuidOuNulo(idBruto);
+    if (!id) {
+      return NextResponse.json(
+        { success: false, error: 'Plano não encontrado' },
+        { status: 404 }
       );
     }
 

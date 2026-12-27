@@ -92,11 +92,17 @@ export const useAuthStore = create<AuthState>()(
     }),
     {
       name: 'batcaverna-auth',
+      // Tokens de sessão ficam protegidos nos cookies HttpOnly emitidos pelo servidor;
+      // nunca persistir accessToken/refreshToken em localStorage (reduz superfície de XSS).
       partialize: (state) => ({
         user: state.user,
-        accessToken: state.accessToken,
-        refreshToken: state.refreshToken,
       }),
+      onRehydrateStorage: () => (state) => {
+        // Limpa eventuais tokens legados de versões anteriores salvos em localStorage
+        if (state && (state.accessToken || state.refreshToken)) {
+          state.setAccessToken(null as unknown as string);
+        }
+      },
     }
   )
 );
@@ -112,14 +118,16 @@ async function renovarToken(): Promise<string | null> {
   if (refreshEmAndamento) return refreshEmAndamento;
 
   refreshEmAndamento = (async () => {
-    const { refreshToken, setAccessToken, logout } = useAuthStore.getState();
-    if (!refreshToken) return null;
+    const { refreshToken, user, setAuth, setAccessToken, logout } = useAuthStore.getState();
 
     try {
+      // Usa o cookie HttpOnly `bat_refresh_token` via credentials: 'same-origin'
+      // (com fallback opcional para token em memória).
       const res = await fetch('/api/auth/refresh', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ refresh_token: refreshToken }),
+        body: JSON.stringify(refreshToken ? { refresh_token: refreshToken } : {}),
       });
 
       if (!res.ok) {
@@ -129,12 +137,17 @@ async function renovarToken(): Promise<string | null> {
 
       const json = await res.json();
       const novoToken: string | undefined = json?.data?.access_token;
+      const novoRefresh: string | undefined = json?.data?.refresh_token;
       if (!novoToken) {
         logout();
         return null;
       }
 
-      setAccessToken(novoToken);
+      if (user && novoRefresh) {
+        setAuth(user, novoToken, novoRefresh);
+      } else {
+        setAccessToken(novoToken);
+      }
       return novoToken;
     } catch {
       // Falha de rede não deve deslogar: pode ser oscilação momentânea.

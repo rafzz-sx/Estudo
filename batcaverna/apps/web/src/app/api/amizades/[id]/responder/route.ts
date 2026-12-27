@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase';
 import { getAuthUserFromRequest } from '@/lib/auth';
+import { uuidOuNulo } from '@/lib/seguranca';
 
 async function getUserFromRequest(req: NextRequest) {
   // Aceita cookie (navegador) e header Bearer (app/mobile).
@@ -16,8 +17,12 @@ export async function PUT(
     const user = await getUserFromRequest(req);
     if (!user) return NextResponse.json({ success: false, error: 'Não autorizado' }, { status: 401 });
 
-    const { id } = await params;
-    const { acao } = await req.json(); // 'aceitar' | 'recusar'
+    const { id: idBruto } = await params;
+    const id = uuidOuNulo(idBruto);
+    if (!id) return NextResponse.json({ success: false, error: 'Solicitação não encontrada' }, { status: 404 });
+
+    const body = await req.json().catch(() => ({}));
+    const acao = body?.acao; // 'aceitar' | 'recusar'
 
     if (!['aceitar', 'recusar'].includes(acao)) {
       return NextResponse.json({ success: false, error: 'Ação inválida (aceitar/recusar)' }, { status: 400 });

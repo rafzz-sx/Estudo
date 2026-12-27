@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase';
 import { getAuthUserFromRequest } from '@/lib/auth';
-import { aplicarLimite } from '@/lib/seguranca';
+import { aplicarLimiteAsync } from '@/lib/seguranca';
 import { lerTudo } from '@/lib/contagens';
 import { calcularNivel } from '@batcaverna/utils';
 
@@ -70,7 +70,7 @@ export async function GET(req: NextRequest) {
 
     // A rota agrega três tabelas; sem teto, recarregar sem parar derruba o
     // banco. 30 leituras a cada 5 min sobra para navegar entre as abas.
-    const bloqueio = aplicarLimite(req, 'ranking', 30, 300);
+    const bloqueio = await aplicarLimiteAsync(req, 'ranking', 30, 300, user.id);
     if (bloqueio) return bloqueio;
 
     const { searchParams } = new URL(req.url);

@@ -501,19 +501,54 @@ export function inteiroNaFaixa(
   return Math.min(max, Math.max(min, Math.trunc(n)));
 }
 
+/**
+ * Valida URL de imagem/capa simples (permite caminho relativo interno seguro `/...`
+ * ou endereço HTTPS válido). Bloqueia `javascript:`, `data:`, `http:` e `//`.
+ */
+export function validarUrlImagemSegura(
+  valor: unknown,
+  maxLen = 2048
+): { ok: boolean; url: string | null; erro?: string } {
+  if (valor === null || valor === undefined || valor === '') {
+    return { ok: true, url: null };
+  }
+  if (typeof valor !== 'string') {
+    return { ok: false, url: null, erro: 'Endereço de imagem inválido.' };
+  }
+  const limpa = valor.trim();
+  if (!limpa) return { ok: true, url: null };
+  if (limpa.length > maxLen) {
+    return { ok: false, url: null, erro: 'Endereço de imagem longo demais.' };
+  }
+  // Caminho relativo interno seguro (ex.: /images/concursos/eear.jpg)
+  if (limpa.startsWith('/') && !limpa.startsWith('//') && !limpa.includes('\\')) {
+    return { ok: true, url: limpa };
+  }
+  try {
+    const parsed = new URL(limpa);
+    if (parsed.protocol !== 'https:') {
+      return { ok: false, url: null, erro: 'Use apenas endereços HTTPS seguros ou caminho interno.' };
+    }
+    return { ok: true, url: parsed.toString() };
+  } catch {
+    return { ok: false, url: null, erro: 'Endereço de imagem inválido.' };
+  }
+}
+
 // ═══════════════════════════════════════════════════════════════
 // 5. Sanitização rigorosa de SVG (previne Stored XSS em figuras)
 // ═══════════════════════════════════════════════════════════════
 
 const SVG_TAGS_PROIBIDAS =
-  /<\s*(?:script|foreignObject|iframe|object|embed|applet|link|meta|base|form|input|button|textarea|select|audio|video|style|animate|set|animateTransform|animateMotion|handler)\b[^>]*>[\s\S]*?<\s*\/\s*(?:script|foreignObject|iframe|object|embed|applet|link|meta|base|form|input|button|textarea|select|audio|video|style|animate|set|animateTransform|animateMotion|handler)\s*>|<\s*(?:script|foreignObject|iframe|object|embed|applet|link|meta|base|form|input|button|textarea|select|audio|video|style|animate|set|animateTransform|animateMotion|handler)\b[^>]*\/?>/gi;
+  /<\s*(?:script|foreignObject|iframe|object|embed|applet|link|meta|base|form|input|button|textarea|select|audio|video|style|animate|set|animateTransform|animateMotion|handler|use|image|feImage|mpath)\b[^>]*>[\s\S]*?<\s*\/\s*(?:script|foreignObject|iframe|object|embed|applet|link|meta|base|form|input|button|textarea|select|audio|video|style|animate|set|animateTransform|animateMotion|handler|use|image|feImage|mpath)\s*>|<\s*(?:script|foreignObject|iframe|object|embed|applet|link|meta|base|form|input|button|textarea|select|audio|video|style|animate|set|animateTransform|animateMotion|handler|use|image|feImage|mpath)\b[^>]*\/?>/gi;
 
 const SVG_EVENTO_OU_ESQUEMA_PERIGOSO =
-  /(?:[\s/])on[a-z0-9_-]+\s*=|(?:href|src|action|formaction|xlink:href)\s*=\s*["']?\s*(?:javascript:|vbscript:|data\s*:\s*text\/html|data\s*:\s*image\/svg|https?:|\/\/)|&#x?[0-9a-f]+;/i;
+  /(?:[\s/])on[a-z0-9_-]+\s*=|(?:href|src|action|formaction|xlink:href)\s*=\s*(?:["']?\s*(?:javascript:|vbscript:|data\s*:|https?:|\/\/))|style\s*=\s*(?:"[^"]*(?:url\s*\(|expression\s*\(|javascript:|@import|behavior\s*:)[^"]*"|'[^']*(?:url\s*\(|expression\s*\(|javascript:|@import|behavior\s*:)[^']*'|[^\s>]*(?:url\(|expression\(|javascript:))|&#x?[0-9a-f]+;|<\?xml-stylesheet|<!\[CDATA\[/i;
 
 /**
  * Verifica se um SVG contém vetores conhecidos de XSS (inclusive bypasses
- * sem espaço como `<svg/onload=...>`, entidades HTML ou tags animadas).
+ * sem espaço como `<svg/onload=...>`, atributos sem aspas, entidades HTML,
+ * estilos CSS ativos ou tags animadas/externas).
  */
 export function svgContemAmeaca(svg: string): boolean {
   if (!svg) return false;
@@ -527,24 +562,54 @@ export function svgContemAmeaca(svg: string): boolean {
 
 /**
  * Sanitiza um SVG antes da renderização no cliente ou persistência no servidor.
- * Remove tags ativas, event handlers (`on*`), URLs perigosas e entidades ofuscadas.
+ * Remove tags ativas, event handlers (`on*`), URLs perigosas (com ou sem aspas),
+ * CSS ativo, instruções XML, CDATA e qualquer conteúdo fora do elemento `<svg>...</svg>`.
  */
 export function sanitizarSvg(svgBruto: string | null | undefined): string | null {
   if (!svgBruto || typeof svgBruto !== 'string') return null;
   let limpo = svgBruto.trim();
   if (!limpo || !/^<\s*svg\b/i.test(limpo)) return null;
 
-  // Remove tags ativas e seus corpos
-  limpo = limpo.replace(SVG_TAGS_PROIBIDAS, '');
-  // Remove atributos event handlers mesmo precedidos por `/` (ex: <svg/onload=...>)
-  limpo = limpo.replace(/([\s/])on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '$1');
-  // Remove href/xlink:href com esquemas perigosos ou externos
-  limpo = limpo.replace(
-    /((?:xlink:)?href)\s*=\s*(?:"\s*(?:javascript:|vbscript:|data:|https?:|\/\/)[^"]*"|'\s*(?:javascript:|vbscript:|data:|https?:|\/\/)[^']*')/gi,
-    ''
-  );
-  // Remove comentários HTML que poderiam esconder payloads
+  // Corta qualquer conteúdo injetado após o fechamento do primeiro </svg>
+  const fimSvg = limpo.search(/<\s*\/\s*svg\s*>/i);
+  if (fimSvg !== -1) {
+    const fechamento = limpo.slice(fimSvg).match(/^<\s*\/\s*svg\s*>/i);
+    limpo = limpo.slice(0, fimSvg + (fechamento ? fechamento[0].length : 6));
+  }
+
+  // Remove instruções de processamento XML, CDATA e comentários HTML
+  limpo = limpo.replace(/<\?[\s\S]*?\?>/g, '');
+  limpo = limpo.replace(/<!\[CDATA\[[\s\S]*?\]\]>/gi, '');
   limpo = limpo.replace(/<!--[\s\S]*?-->/g, '');
 
-  return limpo.trim() || null;
+  // Remove tags ativas/externas e seus corpos (em laço para evitar aninhamento ofuscado)
+  let anterior = '';
+  while (anterior !== limpo) {
+    anterior = limpo;
+    limpo = limpo.replace(SVG_TAGS_PROIBIDAS, '');
+  }
+
+  // Remove atributos event handlers mesmo precedidos por `/` (ex: <svg/onload=...>)
+  limpo = limpo.replace(/([\s/])on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '$1');
+
+  // Remove href/xlink:href/src/action/formaction (com ou sem aspas) que não apontem para âncora local #id
+  limpo = limpo.replace(
+    /([\s/])(?:xlink:)?(?:href|src|action|formaction)\s*=\s*(?:"(?!#[a-zA-Z0-9_-]+")[^"]*"|'(?!#[a-zA-Z0-9_-]+')[^']*'|(?![#][a-zA-Z0-9_-]+(?:\s|>))[^\s>]+)/gi,
+    '$1'
+  );
+
+  // Remove atributos style que contenham url(), expression(), javascript:, @import ou behavior:
+  limpo = limpo.replace(
+    /([\s/])style\s*=\s*(?:"[^"]*(?:url\s*\(|expression\s*\(|javascript:|@import|behavior\s*:)[^"]*"|'[^']*(?:url\s*\(|expression\s*\(|javascript:|@import|behavior\s*:)[^']*'|[^\s>]*(?:url\(|expression\(|javascript:))/gi,
+    '$1'
+  );
+
+  // Bloqueia se ainda restar alguma entidade numérica suspeita dentro de atributos
+  if (/&#x?[0-9a-f]+;/i.test(limpo)) {
+    limpo = limpo.replace(/&#x?[0-9a-f]+;/gi, '');
+  }
+
+  limpo = limpo.trim();
+  if (!/^<\s*svg\b/i.test(limpo)) return null;
+  return limpo;
 }

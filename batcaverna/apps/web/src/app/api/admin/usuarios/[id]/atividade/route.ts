@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase';
 import { getAuthUserFromRequest } from '@/lib/auth';
+import { uuidOuNulo } from '@/lib/seguranca';
 
 async function getAdminFromRequest(req: NextRequest) {
   // Aceita cookie (navegador) e header Bearer (app/mobile).
@@ -17,7 +18,9 @@ export async function GET(
     const admin = await getAdminFromRequest(req);
     if (!admin) return NextResponse.json({ success: false, error: 'Acesso negado: Administrador obrigatório' }, { status: 403 });
 
-    const { id } = await params;
+    const { id: idBruto } = await params;
+    const id = uuidOuNulo(idBruto);
+    if (!id) return NextResponse.json({ success: false, error: 'Usuário inválido' }, { status: 400 });
     const supabase = createServerSupabaseClient();
 
     // 1. Sessões de estudo recentes

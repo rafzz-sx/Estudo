@@ -38,15 +38,43 @@ const PROTECTED_ROUTES = [
 // Rotas que NÃO devem ser acessadas se já logado
 const AUTH_ROUTES = ['/auth'];
 
+// Métodos que alteram estado e exigem verificação de origem (defesa em profundidade contra CSRF)
+const METODOS_MUTAVEIS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
-  // ─── Ignorar API routes e arquivos estáticos conhecidos ──────
+  // ─── Proteção CSRF (Origin vs Host) nas rotas de API mutáveis ──
+  if (pathname.startsWith('/api/')) {
+    if (METODOS_MUTAVEIS.has(request.method.toUpperCase())) {
+      const origin = request.headers.get('origin');
+      const host = request.headers.get('x-forwarded-host') || request.headers.get('host');
+      if (origin && host) {
+        try {
+          const originHost = new URL(origin).host.toLowerCase();
+          const expectedHost = host.split(',')[0].trim().toLowerCase();
+          if (originHost !== expectedHost) {
+            return NextResponse.json(
+              { success: false, error: 'Origem da requisição não permitida.' },
+              { status: 403 }
+            );
+          }
+        } catch {
+          return NextResponse.json(
+            { success: false, error: 'Cabeçalho Origin inválido.' },
+            { status: 403 }
+          );
+        }
+      }
+    }
+    return NextResponse.next();
+  }
+
+  // ─── Ignorar arquivos estáticos conhecidos ──────────────────
   const ehAssetEstatico = /\.(?:ico|png|jpg|jpeg|gif|webp|avif|svg|css|js|map|woff2?|ttf|eot|txt|xml|json|webmanifest|mp3|mp4|webm)$/i.test(
     pathname
   );
   if (
-    pathname.startsWith('/api/') ||
     pathname.startsWith('/_next/') ||
     pathname.startsWith('/favicon') ||
     ehAssetEstatico

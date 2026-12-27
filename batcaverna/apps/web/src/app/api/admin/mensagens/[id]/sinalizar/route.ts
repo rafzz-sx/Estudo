@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase';
 import { getAuthUserFromRequest } from '@/lib/auth';
+import { uuidOuNulo } from '@/lib/seguranca';
 
 async function getAdminFromRequest(req: NextRequest) {
   // Aceita cookie (navegador) e header Bearer (app/mobile).
@@ -17,8 +18,11 @@ export async function PUT(
     const admin = await getAdminFromRequest(req);
     if (!admin) return NextResponse.json({ success: false, error: 'Acesso negado: Administrador obrigatório' }, { status: 403 });
 
-    const { id } = await params;
-    const { sinalizada } = await req.json();
+    const { id: idBruto } = await params;
+    const id = uuidOuNulo(idBruto);
+    if (!id) return NextResponse.json({ success: false, error: 'Mensagem inválida' }, { status: 400 });
+    const body = await req.json().catch(() => ({}));
+    const { sinalizada } = body;
 
     const supabase = createServerSupabaseClient();
 

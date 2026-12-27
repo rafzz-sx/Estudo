@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase';
 import { getAuthUserFromRequest } from '@/lib/auth';
-import { aplicarLimite, ipDaRequisicao, limparTexto } from '@/lib/seguranca';
+import { aplicarLimiteAsync, ipDaRequisicao, limparTexto } from '@/lib/seguranca';
 import { validarEmail } from '@batcaverna/utils';
 
 /**
@@ -37,7 +37,7 @@ const ROTULO_ASSUNTO: Record<string, string> = {
 
 export async function POST(req: NextRequest) {
   try {
-    const bloqueio = aplicarLimite(req, 'contato', 3, 900);
+    const bloqueio = await aplicarLimiteAsync(req, 'contato', 3, 900);
     if (bloqueio) return bloqueio;
 
     const body = await req.json().catch(() => ({}));
