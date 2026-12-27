@@ -4,7 +4,7 @@ import type { ReleaseItem } from '@batcaverna/types';
  * VERSÃO ATUAL DA PLATAFORMA BATCAVERNA
  * Esta é a ÚNICA constante de referência da versão do aplicativo web.
  */
-export const CURRENT_APP_VERSION = '3.10.2';
+export const CURRENT_APP_VERSION = '3.11.0';
 
 /**
  * HISTÓRICO CANÔNICO DE ATUALIZAÇÕES DA BATCAVERNA
@@ -18,12 +18,56 @@ export const CURRENT_APP_VERSION = '3.10.2';
  */
 export const CHANGELOG_HISTORY: ReleaseItem[] = [
   {
+    versao: '3.11.0',
+    dataLancamento: '2026-12-27T14:40:00-03:00',
+    titulo: 'Novo Visual do App Android, Dock Flutuante, Paridade Total & Notificações Nativas',
+    resumo:
+      'Grande evolução do aplicativo Android da BatCaverna: nova barra inferior flutuante em cápsula com animação deslizante fluida e todas as seções da plataforma, logo oficial e identidade alinhada ao site, módulos nativos de Revisões Espaçadas, Caderno de Erros, Bizus e Cronômetro de Estudo ao vivo, notificações nativas no celular quando amigos começam a estudar e salvamento de senhas pela Conta Google.',
+    destaque: true,
+    impacto: 'minor',
+    classificacao: 'grande',
+    alteracoes: [
+      {
+        id: 'app-floating-pill-dock-identidade',
+        tipo: 'novo',
+        titulo: 'Dock Flutuante em Cápsula com Animação Spring & Logo Oficial',
+        descricao:
+          'Substituímos a barra fixa por um dock flutuante moderno com indicador deslizante animado, avatar no Perfil, contador de revisões, rolagem horizontal com acesso a todas as seções da plataforma e correção definitiva do desalinhamento de texto nas abas. A tela de abertura, o login e o cabeçalho agora exibem a logo oficial da BatCaverna.',
+        tag: 'Visual & UX Android',
+      },
+      {
+        id: 'app-paridade-web-modulos-nativos',
+        tipo: 'novo',
+        titulo: 'Revisões Espaçadas, Caderno de Erros, Bizus & Histórico de Simulados no App',
+        descricao:
+          'Chegaram ao aplicativo Android as telas nativas completas de Revisões Espaçadas (SRS), Caderno de Erros com Raio-X e anotações pessoais, Bizus com favoritos, Cronômetro de Estudo com Radar do Esquadrão ao vivo, Histórico de Simulados contra a nota de corte, filtros avançados com contestação de gabarito e capas oficiais dos 9 concursos.',
+        tag: 'Paridade Mobile',
+      },
+      {
+        id: 'app-notificacoes-nativas-android',
+        tipo: 'novo',
+        titulo: 'Notificações Nativas no Celular (Android 13+)',
+        descricao:
+          'Agora você recebe alertas diretamente na barra de notificações do Android quando amigos entram em combate nos estudos ou chegam avisos importantes, com canais configuráveis e ação rápida "Entrar em Combate" ao tocar na notificação.',
+        tag: 'Notificações Nativas',
+      },
+      {
+        id: 'app-google-password-manager',
+        tipo: 'melhoria',
+        titulo: 'Salvamento e Preenchimento de Senhas pela Conta Google',
+        descricao:
+          'Integrado ao Gerenciador de Senhas do Google e Autofill do Android: ao entrar ou criar conta, você pode salvar seu e-mail e senha na sua Conta Google para preencher tudo automaticamente nas próximas visitas.',
+        tag: 'Login & Praticidade',
+      },
+    ],
+  },
+  {
     versao: '3.10.2',
     dataLancamento: '2026-12-27T10:30:00-03:00',
     titulo: 'App Android 100% Nativo (Fase 1) & Blindagem Geral de Segurança',
     resumo:
       'Estreia do novo aplicativo Android nativo da BatCaverna construído em Kotlin e Jetpack Compose — muito mais rápido, com navegação por abas nativa, zoom com pinça nas figuras das provas e feedback tátil — além de uma rodada completa de reforço de segurança nas contas, sessões e APIs.',
-    destaque: true,
+    destaque: false,
     impacto: 'minor',
     classificacao: 'atualizacao',
     alteracoes: [

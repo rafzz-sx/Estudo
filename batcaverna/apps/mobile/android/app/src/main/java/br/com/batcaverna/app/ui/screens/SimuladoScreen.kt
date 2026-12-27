@@ -44,11 +44,13 @@ private val MODOS_SIMULADO = listOf(
 fun SimuladoScreen(
     api: BatCavernaApi,
     concursoInicial: String? = null,
-    onXpChanged: (Int) -> Unit
+    onXpChanged: (Int) -> Unit,
+    onExamActiveChanged: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    var subAba by remember { mutableStateOf("novo") } // "novo" | "historico"
     var concursos by remember { mutableStateOf<List<ConcursoItem>>(emptyList()) }
     var concursoSel by remember { mutableStateOf(concursoInicial ?: "ESPCEX") }
     var modoSel by remember { mutableStateOf("sprint") }
@@ -60,8 +62,18 @@ fun SimuladoScreen(
     var segundosDecorridos by remember { mutableIntStateOf(0) }
 
     var resultadoFinal by remember { mutableStateOf<SimuladoFinalizarData?>(null) }
+    var historico by remember { mutableStateOf<SimuladoHistoricoData?>(null) }
+    var carregandoHistorico by remember { mutableStateOf(false) }
     var carregando by remember { mutableStateOf(false) }
     var erro by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(simuladoAtivo != null) {
+        onExamActiveChanged(simuladoAtivo != null)
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { onExamActiveChanged(false) }
+    }
 
     LaunchedEffect(Unit) {
         try {
@@ -75,7 +87,21 @@ fun SimuladoScreen(
         } catch (_: Exception) {}
     }
 
-    // Cronômetro real do simulado ativo
+    LaunchedEffect(subAba) {
+        if (subAba == "historico") {
+            carregandoHistorico = true
+            try {
+                val res = api.getSimuladosHistorico()
+                if (res.isSuccessful && res.body()?.data != null) {
+                    historico = res.body()!!.data
+                }
+            } catch (_: Exception) {
+            } finally {
+                carregandoHistorico = false
+            }
+        }
+    }
+
     LaunchedEffect(simuladoAtivo?.simulado_id) {
         val sim = simuladoAtivo ?: return@LaunchedEffect
         segundosRestantes = sim.duracao_minutos * 60
@@ -122,12 +148,12 @@ fun SimuladoScreen(
     if (resultado != null) {
         LazyColumn(
             modifier = Modifier.fillMaxSize().background(BatBg),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 108.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item {
                 BatSurfaceCard(borderColor = BatGold.copy(alpha = 0.6f)) {
-                    Text("BOLETIM DO SIMULADO 🏆", style = MaterialTheme.typography.labelSmall, color = BatGold)
+                    Text("BOLETIM DO SIMULADO", style = MaterialTheme.typography.labelSmall, color = BatGold)
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = "${resultado.pontuacao}% de aproveitamento",
@@ -143,7 +169,7 @@ fun SimuladoScreen(
                         Spacer(modifier = Modifier.height(10.dp))
                         Surface(shape = RoundedCornerShape(12.dp), color = BatBlueSoft, modifier = Modifier.fillMaxWidth()) {
                             Text(
-                                text = "📊 Nota TRI estimada (ENEM): ${"%.1f".format(tri)}",
+                                text = "Nota TRI estimada (ENEM): ${"%.1f".format(tri)}",
                                 fontWeight = FontWeight.Black,
                                 color = BatBlue,
                                 modifier = Modifier.padding(12.dp)
@@ -201,7 +227,7 @@ fun SimuladoScreen(
                             color = BatGold
                         )
                         Text(
-                            text = if (d.correta) "✅ Acertou (${d.resposta_correta})" else "❌ Marcou ${d.resposta_dada ?: "—"} | Gab: ${d.resposta_correta}",
+                            text = if (d.correta) "Acertou (${d.resposta_correta})" else "Marcou ${d.resposta_dada ?: "—"} | Gab: ${d.resposta_correta}",
                             fontWeight = FontWeight.Black,
                             fontSize = 12.sp,
                             color = if (d.correta) BatGreen else BatRed
@@ -212,7 +238,7 @@ fun SimuladoScreen(
                     if (!d.explicacao.isNullOrBlank()) {
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "💡 ${formatarMatematicaNativa(d.explicacao)}",
+                            text = formatarMatematicaNativa(d.explicacao),
                             fontSize = 12.sp,
                             color = BatTextSecondary
                         )
@@ -223,7 +249,7 @@ fun SimuladoScreen(
         return
     }
 
-    // ─── TELA 2: PROVA EM ANDAMENTO ──────────────────────────
+    // ─── TELA 2: PROVA EM ANDAMENTO (Tela cheia, dock oculto) ──
     val sim = simuladoAtivo
     if (sim != null && sim.questoes.isNotEmpty()) {
         val q = sim.questoes[indiceAtual.coerceIn(0, sim.questoes.lastIndex)]
@@ -231,8 +257,12 @@ fun SimuladoScreen(
         val seg = segundosRestantes % 60
         val tempoTxt = "%02d:%02d".format(min, seg)
 
-        Column(modifier = Modifier.fillMaxSize().background(BatBg)) {
-            // Barra Superior Fixa da Prova
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(BatBg)
+                .navigationBarsPadding()
+        ) {
             Surface(color = BatCard, border = BorderStroke(1.dp, BatBorder)) {
                 Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
                     Row(
@@ -241,7 +271,7 @@ fun SimuladoScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "⏱️ $tempoTxt",
+                            text = "⏱ $tempoTxt",
                             fontWeight = FontWeight.Black,
                             fontSize = 16.sp,
                             color = if (segundosRestantes < 120) BatRed else BatGold
@@ -262,7 +292,6 @@ fun SimuladoScreen(
                         }
                     }
                     Spacer(modifier = Modifier.height(8.dp))
-                    // Navegador numérico rápido das questões
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         itemsIndexed(sim.questoes) { idx, item ->
                             val respondida = respostas.containsKey(item.id)
@@ -334,7 +363,6 @@ fun SimuladoScreen(
                                         .clickable {
                                             val novas = respostas + (q.id to letra)
                                             respostas = novas
-                                            // Auto-save silencioso na nuvem
                                             scope.launch {
                                                 try {
                                                     api.salvarProgressoSimulado(sim.simulado_id, SimuladoProgressoRequest(novas))
@@ -366,7 +394,6 @@ fun SimuladoScreen(
                 }
             }
 
-            // Barra inferior Anterior / Próxima
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -379,7 +406,7 @@ fun SimuladoScreen(
                     enabled = indiceAtual > 0,
                     shape = RoundedCornerShape(12.dp)
                 ) {
-                    Text("◀ Anterior", color = BatText)
+                    Text("Anterior", color = BatText)
                 }
                 Button(
                     onClick = {
@@ -389,7 +416,7 @@ fun SimuladoScreen(
                     colors = ButtonDefaults.buttonColors(containerColor = BatGold, contentColor = BatBg)
                 ) {
                     Text(
-                        if (indiceAtual < sim.questoes.lastIndex) "Próxima ▶" else "Entregar Prova ✓",
+                        if (indiceAtual < sim.questoes.lastIndex) "Próxima" else "Entregar Prova",
                         fontWeight = FontWeight.Black
                     )
                 }
@@ -398,103 +425,230 @@ fun SimuladoScreen(
         return
     }
 
-    // ─── TELA 1: CONFIGURAÇÃO DO SIMULADO ────────────────────
+    // ─── TELA 1: CONFIGURAÇÃO + HISTÓRICO ────────────────────
     LazyColumn(
         modifier = Modifier.fillMaxSize().background(BatBg),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 108.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            Text("SIMULADOS CRONOMETRADOS ⏱️", style = MaterialTheme.typography.labelSmall, color = BatGold)
-            Text("Monte sua prova real", style = MaterialTheme.typography.headlineMedium)
-            Text(
-                "Sem gabarito durante a prova, cronômetro real, salvamento automático na nuvem e correção detalhada ao entregar.",
-                style = MaterialTheme.typography.bodyMedium
-            )
-        }
-
-        if (erro != null) {
-            item {
-                BatSurfaceCard(borderColor = BatRed.copy(alpha = 0.5f), containerColor = BatRedSoft) {
-                    Text(erro!!, color = Color(0xFFFCA5A5), fontSize = 13.sp)
-                }
-            }
-        }
-
-        item {
-            Text("1. ESCOLHA O CONCURSO", style = MaterialTheme.typography.labelSmall, color = BatTextMuted)
-            Spacer(modifier = Modifier.height(8.dp))
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(concursos) { c ->
-                    FilterChip(
-                        selected = concursoSel.equals(c.sigla, true),
-                        onClick = { concursoSel = c.sigla },
-                        label = { Text("${c.emoji ?: "🎯"} ${c.sigla} (${c.total_questoes})", fontWeight = FontWeight.Bold) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = BatGold,
-                            selectedLabelColor = BatBg,
-                            containerColor = BatCard,
-                            labelColor = BatTextSecondary
-                        )
-                    )
-                }
-            }
-        }
-
-        item {
-            Text("2. ESCOLHA O FORMATO", style = MaterialTheme.typography.labelSmall, color = BatTextMuted)
-        }
-        items(MODOS_SIMULADO) { m ->
-            val ativo = modoSel == m.id
-            BatSurfaceCard(
-                borderColor = if (ativo) BatGold else BatBorder,
-                containerColor = if (ativo) Color(0xFF1E1B12) else BatCard,
-                onClick = { modoSel = m.id }
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = BatCard,
+                border = BorderStroke(1.dp, BatBorder),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(m.emoji, fontSize = 24.sp)
-                    Column {
-                        Text(m.titulo, fontWeight = FontWeight.Bold, color = if (ativo) BatGold else BatText)
-                        Text(m.desc, fontSize = 12.sp, color = BatTextSecondary)
-                    }
-                }
-            }
-        }
-
-        item {
-            Button(
-                onClick = {
-                    carregando = true
-                    erro = null
-                    scope.launch {
-                        try {
-                            val res = api.startSimulado(
-                                SimuladoStartRequest(concurso = concursoSel, tipo = modoSel)
+                Row(modifier = Modifier.padding(4.dp)) {
+                    listOf("novo" to "Nova Prova", "historico" to "Histórico & Evolução").forEach { (id, label) ->
+                        val ativo = subAba == id
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (ativo) BatGold else Color.Transparent)
+                                .clickable { subAba = id }
+                                .padding(vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 13.sp,
+                                color = if (ativo) BatBg else BatTextSecondary
                             )
-                            val body = res.body()
-                            if (res.isSuccessful && body?.success == true && body.data != null && body.data.questoes.isNotEmpty()) {
-                                simuladoAtivo = body.data
-                                indiceAtual = 0
-                                respostas = emptyMap()
-                            } else {
-                                erro = body?.error ?: ApiClient.parseError(res.errorBody()?.string(), "Não foi possível gerar o simulado.")
-                            }
-                        } catch (_: Exception) {
-                            erro = "Falha de conexão ao iniciar o simulado."
-                        } finally {
-                            carregando = false
                         }
                     }
-                },
-                enabled = !carregando,
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = BatGold, contentColor = BatBg),
-                modifier = Modifier.fillMaxWidth().height(54.dp)
-            ) {
-                if (carregando) {
-                    CircularProgressIndicator(color = BatBg, strokeWidth = 2.5.dp, modifier = Modifier.size(22.dp))
+                }
+            }
+        }
+
+        if (subAba == "historico") {
+            if (carregandoHistorico && historico == null) {
+                item {
+                    Box(modifier = Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = BatGold)
+                    }
+                }
+            } else {
+                val res = historico?.resumo
+                if (res != null) {
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                StatBadge("Provas", "${res.total}", BatGold, Modifier.weight(1f))
+                                StatBadge("Melhor", "${res.melhor}%", BatGreen, Modifier.weight(1f))
+                                StatBadge("Média", "${res.media}%", BatBlue, Modifier.weight(1f))
+                            }
+                            if (res.evolucao != 0) {
+                                BatSurfaceCard(borderColor = if (res.evolucao > 0) BatGreen.copy(alpha = 0.45f) else BatAmber.copy(alpha = 0.45f)) {
+                                    Text(
+                                        text = if (res.evolucao > 0) {
+                                            "Evolução de +${res.evolucao}% desde sua primeira prova (${res.primeira}% → ${res.ultima}%)"
+                                        } else {
+                                            "Última nota: ${res.ultima}% (primeira: ${res.primeira}%)"
+                                        },
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp,
+                                        color = if (res.evolucao > 0) BatGreen else BatAmber
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                val provas = historico?.provas.orEmpty()
+                if (provas.isEmpty()) {
+                    item {
+                        BatSurfaceCard {
+                            Text("Nenhum simulado finalizado ainda.", fontWeight = FontWeight.Bold, color = BatText)
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                "Complete sua primeira prova na aba Nova Prova para acompanhar sua evolução contra a nota de corte.",
+                                fontSize = 13.sp,
+                                color = BatTextSecondary
+                            )
+                        }
+                    }
                 } else {
-                    Text("INICIAR SIMULADO AGORA ⚔️", fontWeight = FontWeight.Black, fontSize = 15.sp)
+                    items(provas, key = { it.id }) { p ->
+                        BatSurfaceCard(
+                            borderColor = when (p.passaria) {
+                                true -> BatGreen.copy(alpha = 0.5f)
+                                false -> BatRed.copy(alpha = 0.4f)
+                                null -> BatBorder
+                            }
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${p.emoji ?: "🎯"} ${p.sigla ?: "Simulado"} • ${p.tipo.replaceFirstChar { it.uppercase() }}",
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 14.sp,
+                                        color = BatText
+                                    )
+                                    Text(
+                                        text = "${p.acertos}/${p.total_questoes} acertos${p.tempo_gasto_segundos?.let { " • ${formatarTempoEstudo(it.toLong())}" } ?: ""}",
+                                        fontSize = 12.sp,
+                                        color = BatTextSecondary
+                                    )
+                                    p.referencia?.let { ref ->
+                                        Text(
+                                            text = if (p.passaria == true) "Acima do corte ($ref%)" else "Corte ref.: $ref%",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (p.passaria == true) BatGreen else BatAmber
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "${p.taxa}%",
+                                    fontSize = 22.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = if (p.taxa >= 60) BatGreen else BatAmber
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            item {
+                Text("SIMULADOS CRONOMETRADOS", style = MaterialTheme.typography.labelSmall, color = BatGold)
+                Text("Monte sua prova real", style = MaterialTheme.typography.headlineMedium)
+                Text(
+                    "Sem gabarito durante a prova, cronômetro real, salvamento automático na nuvem e correção detalhada ao entregar.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+
+            if (erro != null) {
+                item {
+                    BatSurfaceCard(borderColor = BatRed.copy(alpha = 0.5f), containerColor = BatRedSoft) {
+                        Text(erro!!, color = Color(0xFFFCA5A5), fontSize = 13.sp)
+                    }
+                }
+            }
+
+            item {
+                Text("1. ESCOLHA O CONCURSO", style = MaterialTheme.typography.labelSmall, color = BatTextMuted)
+                Spacer(modifier = Modifier.height(8.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(concursos) { c ->
+                        FilterChip(
+                            selected = concursoSel.equals(c.sigla, true),
+                            onClick = { concursoSel = c.sigla },
+                            label = { Text("${c.emoji ?: "🎯"} ${c.sigla} (${c.total_questoes})", fontWeight = FontWeight.Bold) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = BatGold,
+                                selectedLabelColor = BatBg,
+                                containerColor = BatCard,
+                                labelColor = BatTextSecondary
+                            )
+                        )
+                    }
+                }
+            }
+
+            item {
+                Text("2. ESCOLHA O FORMATO", style = MaterialTheme.typography.labelSmall, color = BatTextMuted)
+            }
+            items(MODOS_SIMULADO) { m ->
+                val ativo = modoSel == m.id
+                BatSurfaceCard(
+                    borderColor = if (ativo) BatGold else BatBorder,
+                    containerColor = if (ativo) Color(0xFF1E1B12) else BatCard,
+                    onClick = { modoSel = m.id }
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(m.emoji, fontSize = 24.sp)
+                        Column {
+                            Text(m.titulo, fontWeight = FontWeight.Bold, color = if (ativo) BatGold else BatText)
+                            Text(m.desc, fontSize = 12.sp, color = BatTextSecondary)
+                        }
+                    }
+                }
+            }
+
+            item {
+                Button(
+                    onClick = {
+                        carregando = true
+                        erro = null
+                        scope.launch {
+                            try {
+                                val res = api.startSimulado(
+                                    SimuladoStartRequest(concurso = concursoSel, tipo = modoSel)
+                                )
+                                val body = res.body()
+                                if (res.isSuccessful && body?.success == true && body.data != null && body.data.questoes.isNotEmpty()) {
+                                    simuladoAtivo = body.data
+                                    indiceAtual = 0
+                                    respostas = emptyMap()
+                                } else {
+                                    erro = body?.error ?: ApiClient.parseError(res.errorBody()?.string(), "Não foi possível gerar o simulado.")
+                                }
+                            } catch (_: Exception) {
+                                erro = "Falha de conexão ao iniciar o simulado."
+                            } finally {
+                                carregando = false
+                            }
+                        }
+                    },
+                    enabled = !carregando,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = BatGold, contentColor = BatBg),
+                    modifier = Modifier.fillMaxWidth().height(54.dp)
+                ) {
+                    if (carregando) {
+                        CircularProgressIndicator(color = BatBg, strokeWidth = 2.5.dp, modifier = Modifier.size(22.dp))
+                    } else {
+                        Text("INICIAR SIMULADO AGORA", fontWeight = FontWeight.Black, fontSize = 15.sp)
+                    }
                 }
             }
         }

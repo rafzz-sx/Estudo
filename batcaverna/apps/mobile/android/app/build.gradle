@@ -11,8 +11,8 @@ android {
         applicationId 'br.com.batcaverna.app'
         minSdk 24
         targetSdk 34
-        versionCode 40
-        versionName "3.10.2"
+        versionCode 41
+        versionName "3.11.0"
         vectorDrawables {
             useSupportLibrary true
         }
@@ -118,4 +118,11 @@ dependencies {
 
     // Coroutines Android
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1'
+
+    // WorkManager para sincronização em segundo plano de notificações nativas
+    implementation 'androidx.work:work-runtime-ktx:2.9.0'
+
+    // Google Password Manager / Android Credential Manager (salvar e preencher senhas pela Conta Google)
+    implementation 'androidx.credentials:credentials:1.2.2'
+    implementation 'androidx.credentials:credentials-play-services-auth:1.2.2'
 }

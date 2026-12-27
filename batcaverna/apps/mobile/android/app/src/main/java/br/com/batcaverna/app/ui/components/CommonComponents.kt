@@ -5,7 +5,13 @@ import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -14,25 +20,302 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.NotificationsNone
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import br.com.batcaverna.app.R
 import br.com.batcaverna.app.ui.theme.*
 import coil.compose.AsyncImage
+
+/**
+ * Logo oficial do BatCaverna (mesmo asset oficial da versão Web) com halo dourado sutil.
+ */
+@Composable
+fun BatOfficialLogo(
+    size: Dp = 36.dp,
+    showGlow: Boolean = true,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier.size(width = size * 1.45f, height = size),
+        contentAlignment = Alignment.Center
+    ) {
+        if (showGlow) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                BatGold.copy(alpha = 0.28f),
+                                BatGold.copy(alpha = 0.08f),
+                                Color.Transparent
+                            )
+                        )
+                    )
+            )
+        }
+        Image(
+            painter = painterResource(id = R.drawable.bat_logo),
+            contentDescription = "BatCaverna",
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 2.dp)
+        )
+    }
+}
+
+/**
+ * Marca oficial BatCaverna alinhada ao BatBrand da versão Web.
+ */
+@Composable
+fun BatBrandWordmark(
+    logoSize: Dp = 28.dp,
+    fontSize: TextUnit = 20.sp,
+    showSubtitle: Boolean = false,
+    verticalLayout: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = if (verticalLayout) Alignment.CenterHorizontally else Alignment.Start
+    ) {
+        if (verticalLayout) {
+            BatOfficialLogo(size = logoSize, showGlow = true)
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = buildAnnotatedString {
+                    withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.Black)) {
+                        append("Bat")
+                    }
+                    withStyle(SpanStyle(color = BatGold, fontWeight = FontWeight.Black)) {
+                        append("Caverna")
+                    }
+                },
+                fontSize = fontSize,
+                letterSpacing = (-0.4).sp,
+                maxLines = 1,
+                softWrap = false
+            )
+        } else {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                BatOfficialLogo(size = logoSize, showGlow = true)
+                Text(
+                    text = buildAnnotatedString {
+                        withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.Black)) {
+                            append("Bat")
+                        }
+                        withStyle(SpanStyle(color = BatGold, fontWeight = FontWeight.Black)) {
+                            append("Caverna")
+                        }
+                    },
+                    fontSize = fontSize,
+                    letterSpacing = (-0.4).sp,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+
+        if (showSubtitle) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "CENTRAL DE CONCURSOS MILITARES & ENEM",
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.6.sp,
+                color = BatTextMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+/**
+ * Barra superior unificada do aplicativo: Logo Oficial BatCaverna + Cronômetro Vivo + Sino de Notificações.
+ */
+@Composable
+fun BatAppTopBar(
+    unreadNotifications: Int,
+    studySessionActive: Boolean,
+    studySeconds: Long,
+    sincroniaAtiva: Boolean = false,
+    onToggleStudy: () -> Unit,
+    onOpenNotifications: () -> Unit
+) {
+    val pulseTransition = rememberInfiniteTransition(label = "study_pulse")
+    val pulseAlpha by pulseTransition.animateFloat(
+        initialValue = 0.4f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(850), RepeatMode.Reverse),
+        label = "pulse_alpha"
+    )
+
+    Surface(
+        color = BatBg.copy(alpha = 0.96f),
+        border = BorderStroke(0.5.dp, BatBorder.copy(alpha = 0.55f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            BatBrandWordmark(logoSize = 24.dp, fontSize = 19.sp)
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                // Pílula do Cronômetro de Estudo em Tempo Real
+                Surface(
+                    shape = CircleShape,
+                    color = if (studySessionActive) {
+                        if (sincroniaAtiva) BatGoldSoft else BatGreenSoft
+                    } else BatCard,
+                    border = BorderStroke(
+                        1.dp,
+                        if (studySessionActive) {
+                            if (sincroniaAtiva) BatGold.copy(alpha = 0.7f) else BatGreen.copy(alpha = 0.65f)
+                        } else BatBorder
+                    ),
+                    modifier = Modifier.clickable(onClick = onToggleStudy)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (studySessionActive) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .alpha(pulseAlpha)
+                                    .clip(CircleShape)
+                                    .background(if (sincroniaAtiva) BatGold else BatGreen)
+                            )
+                            Text(
+                                text = formatarCronometro(studySeconds),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (sincroniaAtiva) BatGold else BatGreen,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.Stop,
+                                contentDescription = "Finalizar estudo",
+                                tint = BatTextSecondary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = "Iniciar estudo",
+                                tint = BatGold,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Estudar",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = BatText,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+
+                // Sino de Notificações com badge numérico
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(BatCard)
+                        .clickable(onClick = onOpenNotifications),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (unreadNotifications > 0) {
+                            Icons.Rounded.Notifications
+                        } else {
+                            Icons.Rounded.NotificationsNone
+                        },
+                        contentDescription = "Notificações",
+                        tint = if (unreadNotifications > 0) BatGold else BatTextSecondary,
+                        modifier = Modifier.size(21.dp)
+                    )
+                    if (unreadNotifications > 0) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 4.dp, end = 4.dp)
+                                .defaultMinSize(minWidth = 17.dp, minHeight = 17.dp)
+                                .clip(CircleShape)
+                                .background(BatRed)
+                                .padding(horizontal = 4.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (unreadNotifications > 99) "99+" else "$unreadNotifications",
+                                color = Color.White,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Black,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fun formatarCronometro(segundos: Long): String {
+    val h = segundos / 3600
+    val m = (segundos % 3600) / 60
+    val s = segundos % 60
+    return if (h > 0) {
+        "%d:%02d:%02d".format(h, m, s)
+    } else {
+        "%02d:%02d".format(m, s)
+    }
+}
 
 /**
  * Converte notação LaTeX comum em provas militares/ENEM para texto Unicode limpo e nativo
@@ -208,12 +491,12 @@ fun StatBadge(
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         color = BatCard,
         border = BorderStroke(1.dp, BatBorder)
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Text(
@@ -221,6 +504,7 @@ fun StatBadge(
                 style = MaterialTheme.typography.labelSmall,
                 color = BatTextMuted,
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
@@ -228,7 +512,9 @@ fun StatBadge(
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Black,
                 color = accent,
-                maxLines = 1
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -258,7 +544,7 @@ fun FiguraQuestaoNativa(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "🖼️ FIGURA OFICIAL DA PROVA",
+                    text = "FIGURA OFICIAL DA PROVA",
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     color = BatGold

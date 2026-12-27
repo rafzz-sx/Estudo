@@ -9,11 +9,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -42,8 +38,11 @@ fun QuestoesScreen(
     var filtros by remember { mutableStateOf<FiltrosData?>(null) }
     var concursoSel by remember { mutableStateOf(concursoInicial ?: "todos") }
     var materiaSel by remember { mutableStateOf("todas") }
+    var anoSel by remember { mutableStateOf("todos") }
+    var dificuldadeSel by remember { mutableStateOf("todas") }
     var busca by remember { mutableStateOf("") }
     var apenasIneditas by remember { mutableStateOf(false) }
+    var mostrarFiltrosExtras by remember { mutableStateOf(false) }
 
     var questoes by remember { mutableStateOf<List<QuestaoItem>>(emptyList()) }
     var paginaAtual by remember { mutableIntStateOf(1) }
@@ -52,17 +51,24 @@ fun QuestoesScreen(
     var carregando by remember { mutableStateOf(true) }
     var erro by remember { mutableStateOf<String?>(null) }
 
-    // Estado de respostas por questaoId
     var selecionadas by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var chutes by remember { mutableStateOf<Set<String>>(emptySet()) }
     var resultados by remember { mutableStateOf<Map<String, ResponderResult>>(emptyMap()) }
     var respondendoId by remember { mutableStateOf<String?>(null) }
     var toastMsg by remember { mutableStateOf<String?>(null) }
 
+    // Estado do diálogo de Contestar Gabarito
+    var contestarQuestaoAlvo by remember { mutableStateOf<QuestaoItem?>(null) }
+    var contestarTipo by remember { mutableStateOf("gabarito") }
+    var contestarMotivo by remember { mutableStateOf("") }
+    var contestarSugestao by remember { mutableStateOf("") }
+    var enviandoContestacao by remember { mutableStateOf(false) }
+
     LaunchedEffect(concursoInicial) {
         if (!concursoInicial.isNullOrBlank()) {
             concursoSel = concursoInicial
             materiaSel = "todas"
+            anoSel = "todos"
         }
     }
 
@@ -87,6 +93,8 @@ fun QuestoesScreen(
                     perPage = 10,
                     concurso = if (concursoSel == "todos") null else concursoSel,
                     materia = if (materiaSel == "todas") null else materiaSel,
+                    ano = if (anoSel == "todos") null else anoSel,
+                    dificuldade = if (dificuldadeSel == "todas") null else dificuldadeSel,
                     busca = busca.trim().takeIf { it.length >= 3 },
                     naoRespondidas = if (apenasIneditas) "1" else null
                 )
@@ -113,17 +121,16 @@ fun QuestoesScreen(
         carregarQuestoes(1, anexar = false)
     }
 
-    LaunchedEffect(materiaSel, apenasIneditas) {
+    LaunchedEffect(materiaSel, anoSel, dificuldadeSel, apenasIneditas) {
         carregarQuestoes(1, anexar = false)
     }
 
     Box(modifier = Modifier.fillMaxSize().background(BatBg)) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 28.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 108.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Cabeçalho + Busca
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
@@ -131,24 +138,43 @@ fun QuestoesScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
-                            Text("BANCO DE QUESTÕES ⚔️", style = MaterialTheme.typography.labelSmall, color = BatGold)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("BANCO DE QUESTÕES", style = MaterialTheme.typography.labelSmall, color = BatGold)
                             Text(
                                 text = "$totalQuestoes questões encontradas",
                                 style = MaterialTheme.typography.titleLarge
                             )
                         }
-                        FilterChip(
-                            selected = apenasIneditas,
-                            onClick = { apenasIneditas = !apenasIneditas },
-                            label = { Text("Inéditas", fontSize = 12.sp, fontWeight = FontWeight.Bold) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = BatGold,
-                                selectedLabelColor = BatBg,
-                                containerColor = BatCard,
-                                labelColor = BatTextSecondary
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FilterChip(
+                                selected = apenasIneditas,
+                                onClick = { apenasIneditas = !apenasIneditas },
+                                label = { Text("Inéditas", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = BatGold,
+                                    selectedLabelColor = BatBg,
+                                    containerColor = BatCard,
+                                    labelColor = BatTextSecondary
+                                )
                             )
-                        )
+                            FilterChip(
+                                selected = mostrarFiltrosExtras || anoSel != "todos" || dificuldadeSel != "todas",
+                                onClick = { mostrarFiltrosExtras = !mostrarFiltrosExtras },
+                                label = {
+                                    Icon(
+                                        Icons.Rounded.Tune,
+                                        contentDescription = "Filtros avançados",
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = BatBlue,
+                                    selectedLabelColor = BatBg,
+                                    containerColor = BatCard,
+                                    labelColor = BatTextSecondary
+                                )
+                            )
+                        }
                     }
 
                     OutlinedTextField(
@@ -183,6 +209,7 @@ fun QuestoesScreen(
                                 onClick = {
                                     concursoSel = "todos"
                                     materiaSel = "todas"
+                                    anoSel = "todos"
                                 },
                                 label = { Text("Todos", fontWeight = FontWeight.Bold, fontSize = 12.sp) },
                                 colors = FilterChipDefaults.filterChipColors(
@@ -199,6 +226,7 @@ fun QuestoesScreen(
                                 onClick = {
                                     concursoSel = c.sigla
                                     materiaSel = "todas"
+                                    anoSel = "todos"
                                 },
                                 label = {
                                     Text(
@@ -249,6 +277,74 @@ fun QuestoesScreen(
                             }
                         }
                     }
+
+                    // Filtros Avançados retráteis (Ano + Dificuldade)
+                    if (mostrarFiltrosExtras) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = BatCard,
+                            border = BorderStroke(1.dp, BatBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text("DIFICULDADE", style = MaterialTheme.typography.labelSmall, color = BatTextMuted)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    listOf("todas" to "Todas", "facil" to "Fácil", "medio" to "Médio", "dificil" to "Difícil").forEach { (id, label) ->
+                                        item {
+                                            FilterChip(
+                                                selected = dificuldadeSel == id,
+                                                onClick = { dificuldadeSel = id },
+                                                label = { Text(label, fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                                                colors = FilterChipDefaults.filterChipColors(
+                                                    selectedContainerColor = BatGold,
+                                                    selectedLabelColor = BatBg,
+                                                    containerColor = BatBgSecondary,
+                                                    labelColor = BatTextSecondary
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+
+                                val anos = filtros?.anos.orEmpty()
+                                if (anos.isNotEmpty()) {
+                                    Text("ANO DA PROVA", style = MaterialTheme.typography.labelSmall, color = BatTextMuted)
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        item {
+                                            FilterChip(
+                                                selected = anoSel == "todos",
+                                                onClick = { anoSel = "todos" },
+                                                label = { Text("Todos", fontSize = 11.sp) },
+                                                colors = FilterChipDefaults.filterChipColors(
+                                                    selectedContainerColor = BatBlue,
+                                                    selectedLabelColor = BatBg,
+                                                    containerColor = BatBgSecondary,
+                                                    labelColor = BatTextSecondary
+                                                )
+                                            )
+                                        }
+                                        items(anos.take(15)) { ano ->
+                                            val anoStr = ano.toString()
+                                            FilterChip(
+                                                selected = anoSel == anoStr,
+                                                onClick = { anoSel = anoStr },
+                                                label = { Text(anoStr, fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                                                colors = FilterChipDefaults.filterChipColors(
+                                                    selectedContainerColor = BatBlue,
+                                                    selectedLabelColor = BatBg,
+                                                    containerColor = BatBgSecondary,
+                                                    labelColor = BatTextSecondary
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -269,10 +365,10 @@ fun QuestoesScreen(
             } else if (!carregando && questoes.isEmpty()) {
                 item {
                     BatSurfaceCard {
-                        Text("🚧 Nenhuma questão encontrada com esses filtros", fontWeight = FontWeight.Bold, color = BatText)
+                        Text("Nenhuma questão encontrada com esses filtros", fontWeight = FontWeight.Bold, color = BatText)
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            "Alguns concursos ainda estão com banco oficial em construção, ou tente limpar os filtros acima.",
+                            "Tente limpar os filtros acima ou selecionar outro concurso.",
                             fontSize = 13.sp,
                             color = BatTextSecondary
                         )
@@ -280,7 +376,6 @@ fun QuestoesScreen(
                 }
             }
 
-            // Lista de Questões Nativas
             items(questoes, key = { it.id }) { q ->
                 val sel = selecionadas[q.id]
                 val res = resultados[q.id]
@@ -292,15 +387,13 @@ fun QuestoesScreen(
                     chutou = chutou,
                     resultado = res,
                     enviando = respondendoId == q.id,
-                    onSelecionar = { letra ->
-                        if (res == null) {
-                            selecionadas = selecionadas + (q.id to letra)
-                        }
-                    },
-                    onToggleChute = {
-                        if (res == null) {
-                            chutes = if (chutou) chutes - q.id else chutes + q.id
-                        }
+                    onSelecionar = { letra -> if (res == null) selecionadas = selecionadas + (q.id to letra) },
+                    onToggleChute = { if (res == null) chutes = if (chutou) chutes - q.id else chutes + q.id },
+                    onContestar = {
+                        contestarQuestaoAlvo = q
+                        contestarTipo = "gabarito"
+                        contestarMotivo = ""
+                        contestarSugestao = ""
                     },
                     onResponder = {
                         val letra = sel ?: return@QuestaoCardNativo
@@ -322,9 +415,9 @@ fun QuestoesScreen(
                                     vibrarTatil(context, data.correta)
                                     onXpChanged(data.xp_total, data.nivel?.nivel)
                                     toastMsg = if (data.correta) {
-                                        "🔥 Na mosca! +${data.xp_ganho} XP • Combo ${data.novo_combo}x"
+                                        "Na mosca! +${data.xp_ganho} XP • Combo ${data.novo_combo}x"
                                     } else {
-                                        "⚔️ Gabarito: ${data.resposta_correta} • Enviada para Revisão Espaçada"
+                                        "Gabarito: ${data.resposta_correta} • Enviada para Revisão Espaçada"
                                     }
                                 } else {
                                     toastMsg = rBody?.error ?: "Erro ao enviar resposta."
@@ -339,7 +432,6 @@ fun QuestoesScreen(
                 )
             }
 
-            // Botão Carregar Mais
             if (paginaAtual < totalPages) {
                 item {
                     OutlinedButton(
@@ -363,7 +455,6 @@ fun QuestoesScreen(
             }
         }
 
-        // Toast flutuante de XP / Feedback
         if (toastMsg != null) {
             LaunchedEffect(toastMsg) {
                 kotlinx.coroutines.delay(3200)
@@ -372,7 +463,7 @@ fun QuestoesScreen(
             Surface(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(16.dp),
+                    .padding(bottom = 96.dp, start = 16.dp, end = 16.dp),
                 shape = RoundedCornerShape(14.dp),
                 color = BatCardElevated,
                 border = BorderStroke(1.dp, BatGold)
@@ -387,6 +478,101 @@ fun QuestoesScreen(
             }
         }
     }
+
+    // Diálogo nativo de Contestar Gabarito
+    val alvoCont = contestarQuestaoAlvo
+    if (alvoCont != null) {
+        AlertDialog(
+            onDismissRequest = { contestarQuestaoAlvo = null },
+            containerColor = BatCard,
+            title = { Text("Contestar Questão", color = BatText, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(
+                            "gabarito" to "Gabarito",
+                            "enunciado" to "Enunciado",
+                            "alternativa" to "Alternativa",
+                            "figura" to "Figura"
+                        ).forEach { (id, label) ->
+                            item {
+                                FilterChip(
+                                    selected = contestarTipo == id,
+                                    onClick = { contestarTipo = id },
+                                    label = { Text(label, fontSize = 11.sp) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = BatGold,
+                                        selectedLabelColor = BatBg,
+                                        containerColor = BatBgSecondary,
+                                        labelColor = BatTextSecondary
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    if (contestarTipo == "gabarito") {
+                        OutlinedTextField(
+                            value = contestarSugestao,
+                            onValueChange = { contestarSugestao = it.take(1).uppercase() },
+                            label = { Text("Alternativa correta sugerida (A-E)") },
+                            singleLine = true,
+                            colors = batTextFieldColors()
+                        )
+                    }
+                    OutlinedTextField(
+                        value = contestarMotivo,
+                        onValueChange = { contestarMotivo = it.take(1000) },
+                        label = { Text("Explique o erro (mín. 15 caracteres)") },
+                        minLines = 3,
+                        maxLines = 5,
+                        colors = batTextFieldColors()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (contestarMotivo.trim().length < 15) {
+                            toastMsg = "Descreva o motivo com pelo menos 15 caracteres."
+                            return@Button
+                        }
+                        enviandoContestacao = true
+                        scope.launch {
+                            try {
+                                val r = api.contestarQuestao(
+                                    alvoCont.id,
+                                    ContestarQuestaoRequest(
+                                        tipo = contestarTipo,
+                                        motivo = contestarMotivo.trim(),
+                                        alternativa_sugerida = contestarSugestao.takeIf { it.matches(Regex("^[A-E]$")) }
+                                    )
+                                )
+                                if (r.isSuccessful && r.body()?.success == true) {
+                                    toastMsg = "Contestação enviada para revisão!"
+                                    contestarQuestaoAlvo = null
+                                } else {
+                                    toastMsg = r.body()?.error ?: ApiClient.parseError(r.errorBody()?.string(), "Não foi possível contestar.")
+                                }
+                            } catch (_: Exception) {
+                                toastMsg = "Falha de rede ao enviar contestação."
+                            } finally {
+                                enviandoContestacao = false
+                            }
+                        }
+                    },
+                    enabled = !enviandoContestacao,
+                    colors = ButtonDefaults.buttonColors(containerColor = BatGold, contentColor = BatBg)
+                ) {
+                    Text(if (enviandoContestacao) "Enviando..." else "Enviar", fontWeight = FontWeight.Black)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { contestarQuestaoAlvo = null }) {
+                    Text("Cancelar", color = BatTextSecondary)
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -398,23 +584,24 @@ fun QuestaoCardNativo(
     enviando: Boolean,
     onSelecionar: (String) -> Unit,
     onToggleChute: () -> Unit,
-    onResponder: () -> Unit
+    onResponder: () -> Unit,
+    onContestar: (() -> Unit)? = null
 ) {
     var mostrarTextoBase by remember { mutableStateOf(false) }
     var mostrarResolucao by remember { mutableStateOf(true) }
 
     BatSurfaceCard {
-        // Cabeçalho de metadados
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            val sigla = questao.concursos?.sigla
+            val concursoRef = questao.concursos
+            val sigla = concursoRef?.sigla
             if (!sigla.isNullOrBlank()) {
                 Surface(shape = RoundedCornerShape(8.dp), color = BatGoldSoft) {
                     Text(
-                        text = "${questao.concursos?.emoji ?: "🎯"} $sigla${questao.ano?.let { " $it" } ?: ""}",
+                        text = "${concursoRef.emoji ?: "🎯"} $sigla${questao.ano?.let { " $it" } ?: ""}",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = BatGold,
@@ -461,7 +648,6 @@ fun QuestaoCardNativo(
             )
         }
 
-        // Texto-Base retrátil (provas de Português/Inglês/ENEM/EsPCEx)
         if (!questao.texto_base.isNullOrBlank()) {
             Spacer(modifier = Modifier.height(10.dp))
             Surface(
@@ -479,7 +665,7 @@ fun QuestaoCardNativo(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "📖 Texto de apoio da prova",
+                            text = "Texto de apoio da prova",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             color = BatGold
@@ -503,13 +689,11 @@ fun QuestaoCardNativo(
             }
         }
 
-        // Figura Oficial com Zoom Nativo
         if (!questao.figura_url.isNullOrBlank()) {
             Spacer(modifier = Modifier.height(12.dp))
             FiguraQuestaoNativa(imageUrl = questao.figura_url, descricao = questao.figura_descricao)
         }
 
-        // Enunciado
         Spacer(modifier = Modifier.height(12.dp))
         Text(
             text = formatarMatematicaNativa(questao.enunciado),
@@ -518,7 +702,6 @@ fun QuestaoCardNativo(
             color = BatText
         )
 
-        // Alternativas
         Spacer(modifier = Modifier.height(14.dp))
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             questao.alternativas.forEach { alt ->
@@ -586,7 +769,6 @@ fun QuestaoCardNativo(
             }
         }
 
-        // Controles de resposta (Chute Consciente + Botão Responder)
         if (resultado == null) {
             Spacer(modifier = Modifier.height(14.dp))
             Row(
@@ -623,7 +805,6 @@ fun QuestaoCardNativo(
                 }
             }
         } else {
-            // Bloco de Feedback e Gabarito Comentado
             Spacer(modifier = Modifier.height(14.dp))
             Surface(
                 shape = RoundedCornerShape(14.dp),
@@ -703,6 +884,22 @@ fun QuestaoCardNativo(
                                         )
                                     }
                                 }
+                            }
+                        }
+                    }
+
+                    if (onContestar != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            TextButton(
+                                onClick = onContestar,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                            ) {
+                                Icon(Icons.Rounded.Flag, contentDescription = null, tint = BatTextMuted, modifier = Modifier.size(14.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Contestar gabarito", color = BatTextMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }

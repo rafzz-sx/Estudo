@@ -9,15 +9,26 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.AutofillNode
+import androidx.compose.ui.autofill.AutofillType
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalAutofill
+import androidx.compose.ui.platform.LocalAutofillTree
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -26,6 +37,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import br.com.batcaverna.app.data.*
+import br.com.batcaverna.app.ui.components.BatBrandWordmark
 import br.com.batcaverna.app.ui.theme.*
 import kotlinx.coroutines.launch
 
@@ -42,13 +54,15 @@ private val CONCURSOS_OFICIAIS = listOf(
     "ENEM" to "ENEM"
 )
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalComposeUiApi::class)
 @Composable
 fun AuthScreen(
     api: BatCavernaApi,
     sessionManager: SessionManager,
     onAuthSuccess: (UserProfile) -> Unit
 ) {
+    val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
     val scope = rememberCoroutineScope()
     var aba by remember { mutableStateOf("login") } // "login" | "cadastro"
 
@@ -70,6 +84,18 @@ fun AuthScreen(
 
     var carregando by remember { mutableStateOf(false) }
     var erroMsg by remember { mutableStateOf<String?>(null) }
+    var infoMsg by remember { mutableStateOf<String?>(null) }
+
+    // Busca automaticamente credenciais salvas na Conta Google ao abrir a tela de Login
+    LaunchedEffect(Unit) {
+        val act = activity ?: return@LaunchedEffect
+        val saved = GooglePasswordHelper.getSavedPassword(act)
+        if (saved != null) {
+            loginEmail = saved.first
+            loginSenha = saved.second
+            infoMsg = "E-mail e senha preenchidos pela sua Conta Google."
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -89,30 +115,13 @@ fun AuthScreen(
                 .padding(horizontal = 20.dp, vertical = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Cabeçalho Marca
-            Text(text = "🦇", fontSize = 48.sp)
-            Spacer(modifier = Modifier.height(6.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "Bat",
-                    fontSize = 30.sp,
-                    fontWeight = FontWeight.Black,
-                    color = BatText
-                )
-                Text(
-                    text = "Caverna",
-                    fontSize = 30.sp,
-                    fontWeight = FontWeight.Black,
-                    color = BatGold
-                )
-            }
-            Text(
-                text = "APP NATIVO • PREPARAÇÃO MILITAR & ENEM",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 1.2.sp,
-                color = BatTextMuted,
-                modifier = Modifier.padding(top = 4.dp, bottom = 24.dp)
+            // Cabeçalho Marca Oficial BatCaverna
+            BatBrandWordmark(
+                logoSize = 54.dp,
+                fontSize = 32.sp,
+                showSubtitle = true,
+                verticalLayout = true,
+                modifier = Modifier.padding(top = 6.dp, bottom = 26.dp)
             )
 
             // Seletor de Aba (Entrar / Criar Conta)
@@ -133,6 +142,7 @@ fun AuthScreen(
                                 .clickable {
                                     aba = id
                                     erroMsg = null
+                                    infoMsg = null
                                 }
                                 .padding(vertical = 11.dp),
                             contentAlignment = Alignment.Center
@@ -177,6 +187,23 @@ fun AuthScreen(
                         }
                     }
 
+                    if (infoMsg != null) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = BatGreenSoft,
+                            border = BorderStroke(1.dp, BatGreen.copy(alpha = 0.5f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = infoMsg!!,
+                                color = BatGreen,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+
                     if (aba == "login") {
                         OutlinedTextField(
                             value = loginEmail,
@@ -184,11 +211,16 @@ fun AuthScreen(
                             label = { Text("E-mail") },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .batAutofill(
+                                    autofillTypes = listOf(AutofillType.EmailAddress, AutofillType.Username),
+                                    onFill = { loginEmail = it }
+                                ),
                             colors = batTextFieldColors()
                         )
 
-                        // Campo de senha com botão de olho obrigatório (AGENTS.md)
+                        // Campo de senha com botão de olho obrigatório (AGENTS.md) + suporte Google Autofill
                         OutlinedTextField(
                             value = loginSenha,
                             onValueChange = { loginSenha = it },
@@ -205,7 +237,12 @@ fun AuthScreen(
                                     )
                                 }
                             },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .batAutofill(
+                                    autofillTypes = listOf(AutofillType.Password),
+                                    onFill = { loginSenha = it }
+                                ),
                             colors = batTextFieldColors()
                         )
 
@@ -228,6 +265,10 @@ fun AuthScreen(
                                                 body.data.refresh_token,
                                                 body.data.user
                                             )
+                                            // Oferece salvar e-mail e senha na Conta Google do usuário
+                                            activity?.let { act ->
+                                                GooglePasswordHelper.savePassword(act, em, loginSenha)
+                                            }
                                             onAuthSuccess(body.data.user)
                                         } else {
                                             erroMsg = body?.error ?: ApiClient.parseError(res.errorBody()?.string(), "E-mail ou senha incorretos.")
@@ -252,14 +293,55 @@ fun AuthScreen(
                                 Text("ENTRAR NA CAVERNA ⚡", fontWeight = FontWeight.Black, fontSize = 15.sp)
                             }
                         }
+
+                        // Botão para acionar o Gerenciador de Senhas do Google manualmente a qualquer momento
+                        OutlinedButton(
+                            onClick = {
+                                val act = activity ?: return@OutlinedButton
+                                scope.launch {
+                                    erroMsg = null
+                                    val saved = GooglePasswordHelper.getSavedPassword(act)
+                                    if (saved != null) {
+                                        loginEmail = saved.first
+                                        loginSenha = saved.second
+                                        infoMsg = "E-mail e senha preenchidos pela sua Conta Google."
+                                    } else {
+                                        infoMsg = "Nenhuma senha salva encontrada nesta Conta Google ainda."
+                                    }
+                                }
+                            },
+                            enabled = !carregando,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, BatBorder),
+                            modifier = Modifier.fillMaxWidth().height(46.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Key,
+                                contentDescription = null,
+                                tint = BatGold,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Preencher com Conta Google",
+                                color = BatText,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            )
+                        }
                     } else {
-                        // Formulário de Cadastro Nativo
+                        // Formulário de Cadastro
                         OutlinedTextField(
                             value = nome,
                             onValueChange = { nome = it },
                             label = { Text("Nome completo") },
                             singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .batAutofill(
+                                    autofillTypes = listOf(AutofillType.PersonFullName),
+                                    onFill = { nome = it }
+                                ),
                             colors = batTextFieldColors()
                         )
 
@@ -278,7 +360,12 @@ fun AuthScreen(
                             label = { Text("E-mail") },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .batAutofill(
+                                    autofillTypes = listOf(AutofillType.EmailAddress, AutofillType.NewUsername),
+                                    onFill = { email = it }
+                                ),
                             colors = batTextFieldColors()
                         )
 
@@ -298,7 +385,12 @@ fun AuthScreen(
                                     )
                                 }
                             },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .batAutofill(
+                                    autofillTypes = listOf(AutofillType.NewPassword),
+                                    onFill = { senha = it }
+                                ),
                             colors = batTextFieldColors()
                         )
 
@@ -318,7 +410,12 @@ fun AuthScreen(
                                     )
                                 }
                             },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .batAutofill(
+                                    autofillTypes = listOf(AutofillType.NewPassword),
+                                    onFill = { confirmarSenha = it }
+                                ),
                             colors = batTextFieldColors()
                         )
 
@@ -391,6 +488,7 @@ fun AuthScreen(
                                     return@Button
                                 }
 
+                                val emailLimpo = email.trim().lowercase()
                                 carregando = true
                                 erroMsg = null
                                 scope.launch {
@@ -399,7 +497,7 @@ fun AuthScreen(
                                             RegisterRequest(
                                                 nome = nome.trim(),
                                                 apelido = apelido.trim(),
-                                                email = email.trim().lowercase(),
+                                                email = emailLimpo,
                                                 senha = senha,
                                                 concursos_interesse = concursosSel.toList(),
                                                 aceite_termos = true
@@ -412,6 +510,10 @@ fun AuthScreen(
                                                 body.data.refresh_token,
                                                 body.data.user
                                             )
+                                            // Oferece salvar a conta recém-criada na Conta Google
+                                            activity?.let { act ->
+                                                GooglePasswordHelper.savePassword(act, emailLimpo, senha)
+                                            }
                                             onAuthSuccess(body.data.user)
                                         } else {
                                             erroMsg = body?.error ?: ApiClient.parseError(res.errorBody()?.string(), "Não foi possível criar sua conta.")
@@ -449,6 +551,35 @@ fun AuthScreen(
             )
         }
     }
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+private fun Modifier.batAutofill(
+    autofillTypes: List<AutofillType>,
+    onFill: (String) -> Unit
+): Modifier = composed {
+    val autofill = LocalAutofill.current
+    val autofillTree = LocalAutofillTree.current
+    val autofillNode = remember(autofillTypes) {
+        AutofillNode(autofillTypes = autofillTypes, onFill = onFill)
+    }
+
+    DisposableEffect(autofillNode) {
+        autofillTree += autofillNode
+        onDispose { }
+    }
+
+    this
+        .onGloballyPositioned { coordinates ->
+            autofillNode.boundingBox = coordinates.boundsInWindow()
+        }
+        .onFocusChanged { focusState ->
+            if (focusState.isFocused) {
+                autofill?.requestAutofillForNode(autofillNode)
+            } else {
+                autofill?.cancelAutofillForNode(autofillNode)
+            }
+        }
 }
 
 @Composable

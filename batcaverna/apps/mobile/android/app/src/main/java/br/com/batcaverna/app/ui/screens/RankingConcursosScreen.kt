@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -13,7 +14,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -22,18 +25,34 @@ import br.com.batcaverna.app.data.*
 import br.com.batcaverna.app.ui.components.BatSurfaceCard
 import br.com.batcaverna.app.ui.components.formatarTempoEstudo
 import br.com.batcaverna.app.ui.theme.*
-import kotlinx.coroutines.launch
+import coil.compose.AsyncImage
+
+private val CONCURSOS_RANKING_CHIPS = listOf(
+    "geral" to "Geral",
+    "ESPCEX" to "EsPCEx",
+    "ESA" to "ESA",
+    "EEAR" to "EEAR",
+    "EAM" to "EAM",
+    "CN" to "CN",
+    "EPCAR" to "EPCAR",
+    "EFOMM" to "EFOMM",
+    "IME" to "IME",
+    "ENEM" to "ENEM"
+)
 
 @Composable
 fun RankingConcursosScreen(
     api: BatCavernaApi,
     abaInicial: String = "ranking",
-    onTreinarConcurso: (String) -> Unit
+    onTreinarConcurso: (String) -> Unit,
+    onSimuladoConcurso: (String) -> Unit = onTreinarConcurso,
+    onBizusConcurso: (String) -> Unit = onTreinarConcurso,
+    onAbrirEditalWeb: (String, String) -> Unit = { _, _ -> }
 ) {
-    val scope = rememberCoroutineScope()
-    var aba by remember { mutableStateOf(abaInicial) } // "ranking" | "concursos"
+    var aba by remember { mutableStateOf(abaInicial) }
     var tipoRanking by remember { mutableStateOf("questoes") }
     var periodoRanking by remember { mutableStateOf("geral") }
+    var concursoRanking by remember { mutableStateOf("geral") }
 
     var ranking by remember { mutableStateOf<List<RankingEntry>>(emptyList()) }
     var concursos by remember { mutableStateOf<List<ConcursoItem>>(emptyList()) }
@@ -43,11 +62,15 @@ fun RankingConcursosScreen(
         aba = abaInicial
     }
 
-    LaunchedEffect(aba, tipoRanking, periodoRanking) {
+    LaunchedEffect(aba, tipoRanking, periodoRanking, concursoRanking) {
         carregando = true
         try {
             if (aba == "ranking") {
-                val res = api.getRanking(tipo = tipoRanking, periodo = periodoRanking)
+                val res = api.getRanking(
+                    tipo = tipoRanking,
+                    periodo = periodoRanking,
+                    concurso = if (concursoRanking == "geral") null else concursoRanking
+                )
                 if (res.isSuccessful && res.body()?.data != null) {
                     ranking = res.body()!!.data!!.ranking
                 }
@@ -64,7 +87,7 @@ fun RankingConcursosScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize().background(BatBg)) {
-        // Seletor Ranking / Concursos
+        // Seletor Ranking / 9 Concursos
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = BatCard,
@@ -74,7 +97,7 @@ fun RankingConcursosScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
             Row(modifier = Modifier.padding(4.dp)) {
-                listOf("ranking" to "🏆 Ranking", "concursos" to "🎯 9 Concursos").forEach { (id, label) ->
+                listOf("ranking" to "Ranking", "concursos" to "9 Concursos").forEach { (id, label) ->
                     val ativo = aba == id
                     Box(
                         modifier = Modifier
@@ -97,49 +120,70 @@ fun RankingConcursosScreen(
         }
 
         if (aba == "ranking") {
-            // Filtros do Ranking
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                FilterChip(
-                    selected = tipoRanking == "questoes",
-                    onClick = { tipoRanking = "questoes" },
-                    label = { Text("Questões", fontSize = 12.sp, fontWeight = FontWeight.Bold) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = BatGold,
-                        selectedLabelColor = BatBg,
-                        containerColor = BatCard,
-                        labelColor = BatTextSecondary
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilterChip(
+                        selected = tipoRanking == "questoes",
+                        onClick = { tipoRanking = "questoes" },
+                        label = { Text("Questões", fontSize = 12.sp, fontWeight = FontWeight.Bold) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = BatGold,
+                            selectedLabelColor = BatBg,
+                            containerColor = BatCard,
+                            labelColor = BatTextSecondary
+                        )
                     )
-                )
-                FilterChip(
-                    selected = tipoRanking == "tempo_estudo",
-                    onClick = { tipoRanking = "tempo_estudo" },
-                    label = { Text("Tempo de Estudo", fontSize = 12.sp, fontWeight = FontWeight.Bold) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = BatGold,
-                        selectedLabelColor = BatBg,
-                        containerColor = BatCard,
-                        labelColor = BatTextSecondary
+                    FilterChip(
+                        selected = tipoRanking == "tempo_estudo",
+                        onClick = { tipoRanking = "tempo_estudo" },
+                        label = { Text("Tempo de Estudo", fontSize = 12.sp, fontWeight = FontWeight.Bold) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = BatGold,
+                            selectedLabelColor = BatBg,
+                            containerColor = BatCard,
+                            labelColor = BatTextSecondary
+                        )
                     )
-                )
-                Spacer(modifier = Modifier.weight(1f))
-                TextButton(onClick = {
-                    periodoRanking = when (periodoRanking) {
-                        "geral" -> "mensal"
-                        "mensal" -> "semanal"
-                        else -> "geral"
+                    Spacer(modifier = Modifier.weight(1f))
+                    TextButton(onClick = {
+                        periodoRanking = when (periodoRanking) {
+                            "geral" -> "mensal"
+                            "mensal" -> "semanal"
+                            else -> "geral"
+                        }
+                    }) {
+                        Text(
+                            text = periodoRanking.replaceFirstChar { it.uppercase() },
+                            color = BatBlue,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
                     }
-                }) {
-                    Text(
-                        text = periodoRanking.replaceFirstChar { it.uppercase() },
-                        color = BatBlue,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp
-                    )
+                }
+
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(CONCURSOS_RANKING_CHIPS) { (id, label) ->
+                        FilterChip(
+                            selected = concursoRanking == id,
+                            onClick = { concursoRanking = id },
+                            label = { Text(label, fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = BatBlue,
+                                selectedLabelColor = BatBg,
+                                containerColor = BatBgSecondary,
+                                labelColor = BatTextSecondary
+                            )
+                        )
+                    }
                 }
             }
         }
@@ -151,13 +195,13 @@ fun RankingConcursosScreen(
         } else if (aba == "ranking") {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(16.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 108.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 if (ranking.isEmpty()) {
                     item {
                         BatSurfaceCard {
-                            Text("Ainda não há soldados pontuando neste recorte.", color = BatTextSecondary)
+                            Text("Ainda não há estudantes pontuando neste recorte.", color = BatTextSecondary)
                         }
                     }
                 }
@@ -178,17 +222,47 @@ fun RankingConcursosScreen(
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(38.dp)
+                                    .size(34.dp)
                                     .clip(CircleShape)
                                     .background(BatBgSecondary),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text(medalha, fontWeight = FontWeight.Black, fontSize = if (item.posicao <= 3) 20.sp else 13.sp, color = BatGold)
+                                Text(
+                                    medalha,
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = if (item.posicao <= 3) 18.sp else 12.sp,
+                                    color = BatGold
+                                )
                             }
+
+                            // Avatar real do estudante
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(BatGoldSoft),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (!item.avatar_url.isNullOrBlank() && item.avatar_url.startsWith("https://")) {
+                                    AsyncImage(
+                                        model = item.avatar_url,
+                                        contentDescription = item.apelido,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize().clip(CircleShape)
+                                    )
+                                } else {
+                                    Text(
+                                        text = item.apelido.take(1).uppercase(),
+                                        fontWeight = FontWeight.Black,
+                                        color = BatGold
+                                    )
+                                }
+                            }
+
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = item.apelido,
@@ -222,48 +296,149 @@ fun RankingConcursosScreen(
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 108.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 items(concursos, key = { it.id }) { c ->
                     val temQuestoes = c.total_questoes > 0
-                    BatSurfaceCard(
-                        borderColor = if (temQuestoes) BatGold.copy(alpha = 0.35f) else BatBorder,
-                        onClick = { if (temQuestoes) onTreinarConcurso(c.sigla) }
+                    val coverSlug = c.sigla.lowercase().trim()
+                    val coverUrl = "https://estudo-tan.vercel.app/images/concursos/$coverSlug.jpg"
+
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = BatCard,
+                        border = BorderStroke(1.dp, if (temQuestoes) BatGold.copy(alpha = 0.35f) else BatBorder),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.weight(1f)
+                        Column {
+                            // Capa oficial cinematográfica do concurso (mesmo asset da versão Web)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(126.dp)
+                                    .background(BatBgSecondary)
                             ) {
-                                Text(c.emoji ?: "🎯", fontSize = 26.sp)
-                                Column {
-                                    Text(c.sigla, fontWeight = FontWeight.Black, fontSize = 17.sp, color = BatText)
+                                AsyncImage(
+                                    model = coverUrl,
+                                    contentDescription = c.sigla,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            Brush.verticalGradient(
+                                                colors = listOf(
+                                                    Color(0x440B0B0F),
+                                                    Color(0xDD16161E)
+                                                )
+                                            )
+                                        )
+                                )
+
+                                Row(
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (!c.forca.isNullOrBlank()) {
+                                        Surface(shape = RoundedCornerShape(8.dp), color = Color(0xBB0B0B0F)) {
+                                            Text(
+                                                text = c.forca.uppercase(),
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = BatTextSecondary,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (temQuestoes) BatGold else Color(0xCC1E1E28)
+                                    ) {
+                                        Text(
+                                            text = if (temQuestoes) "${c.total_questoes} questões" else "Em breve",
+                                            fontWeight = FontWeight.Black,
+                                            fontSize = 11.sp,
+                                            color = if (temQuestoes) BatBg else BatTextSecondary,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+
+                                Column(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .padding(12.dp)
+                                ) {
                                     Text(
-                                        c.nome,
+                                        text = "${c.emoji ?: "🎯"} ${c.sigla}",
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 20.sp,
+                                        color = Color.White
+                                    )
+                                    Text(
+                                        text = c.nome,
                                         fontSize = 12.sp,
                                         color = BatTextSecondary,
-                                        maxLines = 2,
+                                        maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (temQuestoes) BatGoldSoft else BatBgSecondary
+
+                            // Ações rápidas do concurso
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Text(
-                                    text = if (temQuestoes) "${c.total_questoes} Q" else "Em breve",
-                                    fontWeight = FontWeight.Black,
-                                    fontSize = 12.sp,
-                                    color = if (temQuestoes) BatGold else BatTextMuted,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                )
+                                Button(
+                                    onClick = { onTreinarConcurso(c.sigla) },
+                                    enabled = temQuestoes,
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = BatGold, contentColor = BatBg),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Questões", fontWeight = FontWeight.Black, fontSize = 12.sp, maxLines = 1)
+                                }
+
+                                OutlinedButton(
+                                    onClick = { onSimuladoConcurso(c.sigla) },
+                                    enabled = c.total_questoes >= 5,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, BatBorder),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Simulado", color = BatText, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
+                                }
+
+                                OutlinedButton(
+                                    onClick = { onBizusConcurso(c.sigla) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, BatBorder),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                    modifier = Modifier.weight(0.85f)
+                                ) {
+                                    Text("Bizus", color = BatGold, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
+                                }
+
+                                OutlinedButton(
+                                    onClick = { onAbrirEditalWeb("Guia ${c.sigla}", "/concursos/${c.sigla.lowercase()}") },
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, BatBorder),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                    modifier = Modifier.weight(0.85f)
+                                ) {
+                                    Text("Trilha", color = BatBlue, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
+                                }
                             }
                         }
                     }

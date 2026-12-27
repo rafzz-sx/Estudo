@@ -12,18 +12,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-// Paleta Oficial BatCaverna — Dark Tático + Ouro
+// Paleta Oficial BatCaverna — alinhada 1:1 ao Design System Web (globals.css)
 val BatBg = Color(0xFF0B0B0F)
-val BatBgSecondary = Color(0xFF111118)
-val BatCard = Color(0xFF161620)
-val BatCardElevated = Color(0xFF1F1F2C)
-val BatBorder = Color(0xFF282838)
+val BatBgSecondary = Color(0xFF121218)
+val BatCard = Color(0xFF16161E)
+val BatCardElevated = Color(0xFF1E1E28)
+val BatBorder = Color(0xFF2A2A35)
+val BatDockSurface = Color(0xF014141E)
+val BatDockBorder = Color(0xFF2F2F42)
 val BatGold = Color(0xFFF5C518)
 val BatGoldSoft = Color(0x22F5C518)
-val BatGoldDark = Color(0xFFC99E0A)
+val BatGoldDark = Color(0xFFEAB308)
 val BatText = Color(0xFFF5F5F7)
 val BatTextSecondary = Color(0xFFA1A1B5)
-val BatTextMuted = Color(0xFF6B6B80)
+val BatTextMuted = Color(0xFF6B7280)
 val BatGreen = Color(0xFF22C55E)
 val BatGreenSoft = Color(0x2222C55E)
 val BatRed = Color(0xFFEF4444)
@@ -31,7 +33,9 @@ val BatRedSoft = Color(0x22EF4444)
 val BatBlue = Color(0xFF38BDF8)
 val BatBlueSoft = Color(0x2238BDF8)
 val BatAmber = Color(0xFFF59E0B)
+val BatAmberSoft = Color(0x22F59E0B)
 val BatPurple = Color(0xFFA855F7)
+val BatPurpleSoft = Color(0x22A855F7)
 
 private val BatDarkColorScheme = darkColorScheme(
     primary = BatGold,
@@ -100,7 +104,7 @@ private val BatTypography = Typography(
         fontWeight = FontWeight.SemiBold,
         fontSize = 11.sp,
         lineHeight = 14.sp,
-        letterSpacing = 0.4.sp,
+        letterSpacing = 0.5.sp,
         color = BatTextMuted
     )
 )

@@ -2,14 +2,18 @@ package br.com.batcaverna.app.ui.screens
 
 import android.annotation.SuppressLint
 import android.webkit.CookieManager
+import android.webkit.PermissionRequest
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -20,49 +24,103 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import br.com.batcaverna.app.data.SessionManager
+import br.com.batcaverna.app.ui.components.BatOfficialLogo
 import br.com.batcaverna.app.ui.theme.*
 
 /**
- * Tela secundária para módulos extras (Chat, Redação, Música, Admin, etc.)
- * que ainda estão em migração para Compose nas Fases 2 e 3.
- * Injeta o cookie de sessão autenticado para evitar segundo login.
+ * Container responsivo integrado para módulos complementares da plataforma
+ * (Chat & Squad, Redação, Cronograma, Música, Progresso, Novidades, Config, Tickets, Admin).
+ *
+ * - Modo `embeddedInShell = true`: renderiza dentro do layout principal mantendo o
+ *   TopBar oficial e o Dock Flutuante visíveis, ocultando via CSS o cabeçalho/rodapé móvel
+ *   duplicado da Web para uma experiência 100% contínua.
+ * - Modo `embeddedInShell = false`: tela secundária com barra própria e botão Voltar
+ *   (usada para subpáginas como Trilha/Edital de um concurso).
+ * - Libera recursos do WebView no `DisposableEffect` para evitar memory leaks.
  */
 @Composable
 fun WebModuleScreen(
     titulo: String,
     path: String,
     sessionManager: SessionManager,
-    onBack: () -> Unit
+    embeddedInShell: Boolean = false,
+    onBack: () -> Unit = {}
 ) {
     val cleanPath = if (path.startsWith("/")) path else "/$path"
     val fullUrl = "https://estudo-tan.vercel.app$cleanPath"
-    var carregando by remember { mutableStateOf(true) }
+    var carregando by remember(fullUrl) { mutableStateOf(true) }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
-    Column(
-        modifier = Modifier
+    BackHandler(enabled = !embeddedInShell || (webViewRef?.canGoBack() == true)) {
+        val wv = webViewRef
+        if (wv != null && wv.canGoBack()) {
+            wv.goBack()
+        } else if (!embeddedInShell) {
+            onBack()
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            webViewRef?.apply {
+                stopLoading()
+                webChromeClient = null
+                destroy()
+            }
+            webViewRef = null
+        }
+    }
+
+    val containerModifier = if (embeddedInShell) {
+        Modifier
+            .fillMaxSize()
+            .background(BatBg)
+    } else {
+        Modifier
             .fillMaxSize()
             .background(BatBg)
             .statusBarsPadding()
             .navigationBarsPadding()
-    ) {
-        Surface(color = BatCard) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.Rounded.ArrowBack, contentDescription = "Voltar", tint = BatGold)
+    }
+
+    Column(modifier = containerModifier) {
+        if (!embeddedInShell) {
+            Surface(color = BatCard) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Voltar",
+                            tint = BatGold
+                        )
+                    }
+                    BatOfficialLogo(size = 20.dp, showGlow = false)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = titulo,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                        color = BatText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = {
+                        carregando = true
+                        webViewRef?.reload()
+                    }) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Recarregar",
+                            tint = BatTextSecondary
+                        )
+                    }
                 }
-                Text(
-                    text = titulo,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp,
-                    color = BatText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
             }
         }
 
@@ -74,15 +132,23 @@ fun WebModuleScreen(
             )
         }
 
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            factory = { ctx ->
-                WebView(ctx).apply {
-                    configureSecureWebView(this, sessionManager) { carregando = false }
-                    loadUrl(fullUrl)
+        key(fullUrl) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    WebView(ctx).apply {
+                        setBackgroundColor(android.graphics.Color.parseColor("#0B0B0F"))
+                        configureSecureWebView(
+                            webView = this,
+                            sessionManager = sessionManager,
+                            hideWebShellChrome = embeddedInShell
+                        ) { carregando = false }
+                        webViewRef = this
+                        loadUrl(fullUrl)
+                    }
                 }
-            }
-        )
+            )
+        }
     }
 }
 
@@ -90,6 +156,7 @@ fun WebModuleScreen(
 private fun configureSecureWebView(
     webView: WebView,
     sessionManager: SessionManager,
+    hideWebShellChrome: Boolean,
     onLoaded: () -> Unit
 ) {
     val cm = CookieManager.getInstance()
@@ -112,11 +179,24 @@ private fun configureSecureWebView(
     webView.settings.apply {
         javaScriptEnabled = true
         domStorageEnabled = true
+        useWideViewPort = true
+        loadWithOverviewMode = true
         allowFileAccess = false
         allowContentAccess = false
         mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         mediaPlaybackRequiresUserGesture = false
         javaScriptCanOpenWindowsAutomatically = false
+    }
+
+    webView.webChromeClient = object : WebChromeClient() {
+        override fun onPermissionRequest(request: PermissionRequest?) {
+            val originHost = request?.origin?.host?.lowercase() ?: ""
+            if (originHost == "estudo-tan.vercel.app" || originHost == "batcaverna.app") {
+                request?.grant(request.resources)
+            } else {
+                request?.deny()
+            }
+        }
     }
 
     webView.webViewClient = object : WebViewClient() {
@@ -135,6 +215,23 @@ private fun configureSecureWebView(
         }
 
         override fun onPageFinished(view: WebView?, url: String?) {
+            val js = if (hideWebShellChrome) {
+                """
+                (function(){
+                  document.documentElement.style.overflowX='hidden';
+                  document.body.style.overflowX='hidden';
+                  if(!document.getElementById('bat-native-shell-css')){
+                    var s=document.createElement('style');
+                    s.id='bat-native-shell-css';
+                    s.textContent='header.lg\\:hidden, nav[aria-label="Navegação rápida móvel"]{display:none!important;} main{padding-top:8px!important;padding-bottom:112px!important;}';
+                    document.head.appendChild(s);
+                  }
+                })();
+                """.trimIndent()
+            } else {
+                "(function(){document.documentElement.style.overflowX='hidden';document.body.style.overflowX='hidden';})();"
+            }
+            view?.evaluateJavascript(js, null)
             onLoaded()
         }
     }

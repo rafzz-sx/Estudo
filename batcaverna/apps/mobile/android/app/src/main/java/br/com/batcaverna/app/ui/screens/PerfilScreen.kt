@@ -1,23 +1,29 @@
 package br.com.batcaverna.app.ui.screens
 
+import android.content.Intent
+import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import br.com.batcaverna.app.BuildConfig
 import br.com.batcaverna.app.data.*
+import br.com.batcaverna.app.ui.components.BatOfficialLogo
 import br.com.batcaverna.app.ui.components.BatSurfaceCard
 import br.com.batcaverna.app.ui.components.StatBadge
 import br.com.batcaverna.app.ui.components.formatarTempoEstudo
@@ -30,10 +36,17 @@ fun PerfilScreen(
     api: BatCavernaApi,
     sessionManager: SessionManager,
     user: UserProfile,
+    notificationsPermissionGranted: Boolean,
+    onRequestNotificationPermission: () -> Unit,
+    onTestNotification: () -> Unit,
     onUserUpdated: (UserProfile) -> Unit,
+    onGoRevisoes: () -> Unit,
+    onGoCaderno: () -> Unit,
+    onGoBizus: () -> Unit,
     onOpenWebModule: (String, String) -> Unit,
     onLogout: () -> Unit
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var editando by remember { mutableStateOf(false) }
     var nomeEdit by remember { mutableStateOf(user.nome) }
@@ -44,7 +57,7 @@ fun PerfilScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().background(BatBg),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 108.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // Cabeçalho do Perfil
@@ -131,23 +144,117 @@ fun PerfilScreen(
             }
         }
 
-        // Módulos Adicionais (Fase 2/3 integrados sem sair do app)
+        // Notificações no Dispositivo
+        item {
+            BatSurfaceCard(
+                borderColor = if (notificationsPermissionGranted) BatGreen.copy(alpha = 0.45f) else BatAmber.copy(alpha = 0.5f)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = if (notificationsPermissionGranted) Icons.Rounded.NotificationsActive else Icons.Rounded.NotificationsOff,
+                        contentDescription = null,
+                        tint = if (notificationsPermissionGranted) BatGreen else BatAmber,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Notificações no Celular",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
+                            color = BatText
+                        )
+                        Text(
+                            text = if (notificationsPermissionGranted) {
+                                "Ativas • Você receberá alertas quando amigos começarem a estudar"
+                            } else {
+                                "Desativadas • Ative para receber alertas do esquadrão"
+                            },
+                            fontSize = 12.sp,
+                            color = BatTextSecondary
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    if (!notificationsPermissionGranted) {
+                        Button(
+                            onClick = onRequestNotificationPermission,
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = BatGold, contentColor = BatBg),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Ativar Alertas", fontWeight = FontWeight.Black, fontSize = 12.sp)
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = {
+                                val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                }
+                                runCatching { context.startActivity(intent) }
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, BatBorder),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Canais Android", color = BatText, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                    }
+
+                    Button(
+                        onClick = onTestNotification,
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = BatGoldSoft, contentColor = BatGold),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Testar Alerta", fontWeight = FontWeight.Black, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+
+        // Acesso Rápido à Plataforma Completa
         item {
             BatSurfaceCard {
-                Text("MÓDULOS ADICIONAIS DA CAVERNA", style = MaterialTheme.typography.labelSmall, color = BatGold)
+                Text("FERRAMENTAS DA PLATAFORMA", style = MaterialTheme.typography.labelSmall, color = BatGold)
                 Spacer(modifier = Modifier.height(10.dp))
 
+                val atalhosNativos = listOf(
+                    Triple("Revisões Espaçadas (SRS)", "Fila inteligente de memorização", onGoRevisoes),
+                    Triple("Caderno de Erros", "Raio-X e anotações de estudo", onGoCaderno),
+                    Triple("Bizus & Macetes", "Resumos rápidos de prova", onGoBizus)
+                )
+
+                atalhosNativos.forEach { (titulo, sub, acao) ->
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = BatBgSecondary,
+                        border = BorderStroke(1.dp, BatBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        onClick = acao
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                            Text(titulo, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = BatText)
+                            Text(sub, fontSize = 11.sp, color = BatTextMuted)
+                        }
+                    }
+                }
+
                 val extras = buildList {
-                    add(Triple("🔁 Revisões Espaçadas (SRS)", "/revisoes", "Fila inteligente de memorização"))
-                    add(Triple("📓 Caderno de Erros", "/caderno", "Flashcards e diagnóstico de erros"))
-                    add(Triple("💬 Chat & Grupos (Squad)", "/chat", "Conversas e estudo em grupo"))
-                    add(Triple("✍️ Redação Multi-Banca", "/redacao", "ENEM e concursos militares"))
-                    add(Triple("📅 Cronograma", "/cronograma", "Plano semanal de estudos"))
-                    add(Triple("💡 Bizus & Macetes", "/bizus", "Resumos rápidos de prova"))
-                    add(Triple("🎵 Player de Música", "/musica", "Foco, Lo-Fi e playlists"))
-                    add(Triple("🎫 Suporte / Tickets", "/tickets", "Falar com o comando"))
+                    add(Triple("Chat & Grupos (Squad)", "/chat", "Conversas e estudo em grupo"))
+                    add(Triple("Redação Multi-Banca", "/redacao", "ENEM e concursos militares"))
+                    add(Triple("Cronograma", "/cronograma", "Plano semanal de estudos"))
+                    add(Triple("Progresso & Estatísticas", "/progresso", "Gráficos detalhados de desempenho"))
+                    add(Triple("Player de Música", "/musica", "Foco, Lo-Fi e playlists"))
+                    add(Triple("Novidades da Plataforma", "/novidades", "Histórico de atualizações"))
+                    add(Triple("Suporte / Tickets", "/tickets", "Falar com a equipe"))
                     if (user.role == "admin") {
-                        add(Triple("🛡️ Painel Admin", "/admin", "Moderação e gestão"))
+                        add(Triple("Painel Admin", "/admin", "Moderação e gestão"))
                     }
                 }
 
@@ -176,7 +283,7 @@ fun PerfilScreen(
             }
         }
 
-        // Sair da Conta + Versão
+        // Sair da Conta + Rodapé limpo com Logo Oficial
         item {
             Button(
                 onClick = {
@@ -195,13 +302,20 @@ fun PerfilScreen(
             ) {
                 Text("Sair da Conta", fontWeight = FontWeight.ExtraBold)
             }
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = "BatCaverna Android Nativo • v${BuildConfig.VERSION_NAME}",
-                fontSize = 11.sp,
-                color = BatTextMuted,
-                modifier = Modifier.fillMaxWidth()
-            )
+            Spacer(modifier = Modifier.height(14.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                BatOfficialLogo(size = 18.dp, showGlow = false)
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "BatCaverna • v${BuildConfig.VERSION_NAME}",
+                    fontSize = 11.sp,
+                    color = BatTextMuted
+                )
+            }
         }
     }
 

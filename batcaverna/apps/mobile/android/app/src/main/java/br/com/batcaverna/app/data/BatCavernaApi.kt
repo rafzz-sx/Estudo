@@ -2,9 +2,11 @@ package br.com.batcaverna.app.data
 
 import retrofit2.Response
 import retrofit2.http.Body
+import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.PATCH
 import retrofit2.http.POST
+import retrofit2.http.PUT
 import retrofit2.http.Path
 import retrofit2.http.Query
 
@@ -31,6 +33,50 @@ interface BatCavernaApi {
     suspend fun getPainel(
         @Query("concurso") concurso: String? = null
     ): Response<ApiResponse<PainelData>>
+
+    // ─── Sessões de Estudo Ao Vivo & Radar Amigos ────────────
+    @GET("api/study-sessions/status")
+    suspend fun getStudyStatus(): Response<ApiResponse<StudyStatusData>>
+
+    @POST("api/study-sessions/start")
+    suspend fun startStudySession(
+        @Body body: StudyStartRequest = StudyStartRequest()
+    ): Response<ApiResponse<StudyStartData>>
+
+    @POST("api/study-sessions/heartbeat")
+    suspend fun heartbeatStudySession(
+        @Body body: StudyHeartbeatRequest
+    ): Response<ApiResponse<StudyHeartbeatData>>
+
+    @POST("api/study-sessions/stop")
+    suspend fun stopStudySession(): Response<ApiResponse<Any>>
+
+    @GET("api/estudo/amigos-estudando")
+    suspend fun getAmigosEstudando(): Response<ApiResponse<AmigosEstudandoData>>
+
+    // ─── Notificações Nativas ────────────────────────────────
+    @GET("api/usuarios/me/notificacoes")
+    suspend fun getNotificacoes(
+        @Query("apenas_nao_lidas") apenasNaoLidas: String? = null
+    ): Response<ApiResponse<NotificacoesData>>
+
+    @PUT("api/usuarios/me/notificacoes")
+    suspend fun marcarTodasNotificacoesLidas(): Response<ApiResponse<Any>>
+
+    @PUT("api/usuarios/me/notificacoes/{id}/marcar-lida")
+    suspend fun marcarNotificacaoLida(
+        @Path("id") id: String
+    ): Response<ApiResponse<Any>>
+
+    @DELETE("api/usuarios/me/notificacoes/{id}")
+    suspend fun apagarNotificacao(
+        @Path("id") id: String
+    ): Response<ApiResponse<Any>>
+
+    @DELETE("api/usuarios/me/notificacoes")
+    suspend fun limparNotificacoesLidas(
+        @Query("tudo") tudo: String? = null
+    ): Response<ApiResponse<Any>>
 
     // ─── Concursos & Questões ────────────────────────────────
     @GET("api/concursos")
@@ -60,7 +106,13 @@ interface BatCavernaApi {
         @Body body: ResponderRequest
     ): Response<ApiResponse<ResponderResult>>
 
-    // ─── Simulados ───────────────────────────────────────────
+    @POST("api/questoes/{id}/contestar")
+    suspend fun contestarQuestao(
+        @Path("id") id: String,
+        @Body body: ContestarQuestaoRequest
+    ): Response<ApiResponse<Any>>
+
+    // ─── Simulados & Histórico ───────────────────────────────
     @POST("api/simulados/start")
     suspend fun startSimulado(
         @Body body: SimuladoStartRequest
@@ -78,11 +130,51 @@ interface BatCavernaApi {
         @Body body: SimuladoFinalizarRequest
     ): Response<ApiResponse<SimuladoFinalizarData>>
 
+    @GET("api/simulados/historico")
+    suspend fun getSimuladosHistorico(
+        @Query("concurso") concurso: String? = null
+    ): Response<ApiResponse<SimuladoHistoricoData>>
+
     // ─── Revisões Espaçadas (SRS) ────────────────────────────
     @GET("api/revisoes")
     suspend fun getRevisoes(
-        @Query("limite") limite: Int = 20
+        @Query("limite") limite: Int = 25,
+        @Query("futuras") futuras: String? = null
     ): Response<ApiResponse<RevisoesData>>
+
+    @DELETE("api/revisoes")
+    suspend fun removerDaRevisao(
+        @Query("questao_id") questaoId: String
+    ): Response<ApiResponse<Any>>
+
+    // ─── Caderno de Erros ────────────────────────────────────
+    @GET("api/caderno-erros")
+    suspend fun getCadernoErros(
+        @Query("concurso") concurso: String? = null,
+        @Query("resolvidas") resolvidas: String? = null,
+        @Query("agrupar") agrupar: String = "assunto"
+    ): Response<ApiResponse<CadernoErrosData>>
+
+    @PATCH("api/caderno-erros")
+    suspend fun patchCadernoErros(
+        @Body body: PatchCadernoRequest
+    ): Response<ApiResponse<Any>>
+
+    // ─── Bizus & Macetes ─────────────────────────────────────
+    @GET("api/bizus")
+    suspend fun getBizus(
+        @Query("concurso") concurso: String? = null,
+        @Query("impacto") impacto: String? = null,
+        @Query("favoritos") favoritos: String? = null,
+        @Query("busca") busca: String? = null,
+        @Query("page") page: Int = 1,
+        @Query("per_page") perPage: Int = 30
+    ): Response<ApiResponse<BizusPageData>>
+
+    @POST("api/bizus/{id}/favoritar")
+    suspend fun favoritarBizu(
+        @Path("id") id: String
+    ): Response<ApiResponse<FavoritarBizuData>>
 
     // ─── Ranking ─────────────────────────────────────────────
     @GET("api/ranking")
