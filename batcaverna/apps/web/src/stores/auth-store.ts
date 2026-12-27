@@ -87,7 +87,11 @@ export const useAuthStore = create<AuthState>()(
 
       updateUser: (partial) =>
         set((state) => ({
-          user: state.user ? { ...state.user, ...partial } : null,
+          user: state.user
+            ? { ...state.user, ...partial }
+            : partial.id
+            ? (partial as AuthUser)
+            : null,
         })),
     }),
     {

@@ -21,9 +21,16 @@ interface Ticket {
   user_id?: string;
   titulo: string;
   motivo: "bugs" | "ideia" | "outros";
-  status: "aberto" | "respondido" | "finalizado";
+  status: string;
   criado_em: string;
   atualizado_em: string;
+  users?: {
+    id?: string;
+    nome?: string;
+    apelido?: string;
+    email?: string;
+    avatar_url?: string | null;
+  } | null;
   mensagens?: TicketMensagem[];
 }
 
@@ -95,12 +102,26 @@ const STATUS_CONFIG: Record<string, { bg: string; text: string; border: string; 
     label: "Em Análise",
     icon: "⏳",
   },
+  em_andamento: {
+    bg: "bg-sky-500/15",
+    text: "text-sky-400",
+    border: "border-sky-500/40",
+    label: "Em Andamento",
+    icon: "⚙️",
+  },
   respondido: {
     bg: "bg-emerald-500/15",
     text: "text-emerald-400",
     border: "border-emerald-500/40",
-    label: "Respondido pelo Comando",
+    label: "Respondido",
     icon: "💬",
+  },
+  resolvido: {
+    bg: "bg-emerald-500/10",
+    text: "text-emerald-300",
+    border: "border-emerald-500/30",
+    label: "Resolvido",
+    icon: "✅",
   },
   finalizado: {
     bg: "bg-slate-500/10",
@@ -108,6 +129,13 @@ const STATUS_CONFIG: Record<string, { bg: string; text: string; border: string; 
     border: "border-slate-500/30",
     label: "Concluído",
     icon: "✅",
+  },
+  fechado: {
+    bg: "bg-slate-500/10",
+    text: "text-slate-400",
+    border: "border-slate-500/30",
+    label: "Fechado",
+    icon: "🔒",
   },
 };
 
@@ -155,6 +183,7 @@ function ehMesmoDia(d1Iso: string, d2Iso: string): boolean {
 
 export default function TicketsPage() {
   const user = useAuthStore((s) => s.user);
+  const ehAdmin = user?.role === "admin";
   const [visible, setVisible] = useState(false);
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [buscaTickets, setBuscaTickets] = useState("");
@@ -164,6 +193,7 @@ export default function TicketsPage() {
   const [ticketDetalhe, setTicketDetalhe] = useState<Ticket | null>(null);
   const [loadingDetalhe, setLoadingDetalhe] = useState(false);
   const [finalizandoTicket, setFinalizandoTicket] = useState(false);
+  const [verDetalheNoCelular, setVerDetalheNoCelular] = useState(false);
 
   // Form Novo Ticket
   const [criandoTicket, setCriandoTicket] = useState(false);
@@ -177,15 +207,23 @@ export default function TicketsPage() {
   const [novaMensagem, setNovaMensagem] = useState("");
   const [enviandoMensagem, setEnviandoMensagem] = useState(false);
 
+  const mensagensContainerRef = useRef<HTMLDivElement>(null);
   const mensagensEndRef = useRef<HTMLDivElement>(null);
+  const ticketAbertoIdRef = useRef<string | null>(null);
+  const criandoTicketRef = useRef(false);
+  const qtdMensagensRef = useRef(0);
+
+  ticketAbertoIdRef.current = ticketAbertoId;
+  criandoTicketRef.current = criandoTicket;
 
   const rolarParaFinal = (suave = true) => {
-    mensagensEndRef.current?.scrollIntoView({
-      behavior: suave ? "smooth" : "auto",
-    });
+    const el = mensagensContainerRef.current;
+    if (el) {
+      el.scrollTo({ top: el.scrollHeight, behavior: suave ? "smooth" : "auto" });
+    }
   };
 
-  // 1. Carregar lista de tickets pessoais do aluno (estritamente do usuário autenticado)
+  // 1. Carregar lista de tickets
   const carregarTickets = useCallback(async (silencioso = false) => {
     if (!silencioso) setLoadingTickets(true);
     try {
@@ -194,7 +232,14 @@ export default function TicketsPage() {
         const json = await res.json();
         if (json.success && Array.isArray(json.data)) {
           setTickets(json.data);
-          if (json.data.length > 0 && !ticketAbertoId && !criandoTicket) {
+          // Só auto-abre no desktop para não esconder a lista no celular
+          if (
+            json.data.length > 0 &&
+            !ticketAbertoIdRef.current &&
+            !criandoTicketRef.current &&
+            typeof window !== "undefined" &&
+            window.innerWidth >= 1024
+          ) {
             setTicketAbertoId(json.data[0].id);
           }
         }
@@ -204,22 +249,24 @@ export default function TicketsPage() {
     } finally {
       if (!silencioso) setLoadingTickets(false);
     }
-  }, [ticketAbertoId, criandoTicket]);
+  }, []);
 
   // 2. Carregar detalhes e mensagens do ticket aberto
   const carregarDetalhesTicket = useCallback(async (id: string, silencioso = true) => {
-    if (!silencioso && (!ticketDetalhe || ticketDetalhe.id !== id)) {
+    if (!silencioso) {
       setLoadingDetalhe(true);
     }
     try {
       const res = await fetchWithAuth(`/api/tickets/${id}`);
       if (res.ok) {
         const json = await res.json();
-        if (json.success && json.data) {
-          const anteriorQtd = ticketDetalhe?.mensagens?.length || 0;
+        if (json.success && json.data && ticketAbertoIdRef.current === id) {
+          const novaQtd = json.data.mensagens?.length || 0;
+          const subiu = novaQtd > qtdMensagensRef.current;
+          qtdMensagensRef.current = novaQtd;
           setTicketDetalhe(json.data);
-          if ((json.data.mensagens?.length || 0) > anteriorQtd) {
-            setTimeout(() => rolarParaFinal(true), 100);
+          if (subiu) {
+            setTimeout(() => rolarParaFinal(true), 80);
           }
         }
       }
@@ -228,7 +275,7 @@ export default function TicketsPage() {
     } finally {
       setLoadingDetalhe(false);
     }
-  }, [ticketDetalhe]);
+  }, []);
 
   useEffect(() => {
     setTimeout(() => setVisible(true), 100);
@@ -237,19 +284,10 @@ export default function TicketsPage() {
 
   useEffect(() => {
     if (ticketAbertoId) {
-      const precisaCarregar = !ticketDetalhe || ticketDetalhe.id !== ticketAbertoId;
-      if (precisaCarregar) {
-        const tNaLista = tickets.find((t) => t.id === ticketAbertoId);
-        if (tNaLista) {
-          setTicketDetalhe({ ...tNaLista, mensagens: [] });
-        }
-        carregarDetalhesTicket(ticketAbertoId, false);
-      } else {
-        carregarDetalhesTicket(ticketAbertoId, true);
-      }
-      setTimeout(() => rolarParaFinal(false), 200);
+      qtdMensagensRef.current = 0;
+      carregarDetalhesTicket(ticketAbertoId, false);
     }
-  }, [ticketAbertoId, carregarDetalhesTicket, tickets]);
+  }, [ticketAbertoId, carregarDetalhesTicket]);
 
   // Polling silencioso adaptativo (somente quando visível)
   useEffect(() => {
@@ -404,25 +442,29 @@ export default function TicketsPage() {
     }
   };
 
-  // Contadores de status
+  // Contadores de status (incluindo status estendidos de administração)
   const contagens = useMemo(() => {
-    const abertos = tickets.filter((t) => t.status === "aberto").length;
+    const abertos = tickets.filter((t) => t.status === "aberto" || t.status === "em_andamento").length;
     const respondidos = tickets.filter((t) => t.status === "respondido").length;
-    const finalizados = tickets.filter((t) => t.status === "finalizado").length;
+    const finalizados = tickets.filter((t) => t.status === "finalizado" || t.status === "resolvido" || t.status === "fechado").length;
     return { abertos, respondidos, finalizados, total: tickets.length };
   }, [tickets]);
 
-  // Filtragem dos tickets do aluno
+  // Filtragem dos tickets
   const ticketsFiltrados = useMemo(() => {
     return tickets.filter((t) => {
-      if (filtroAba !== "todos" && t.status !== filtroAba) return false;
+      if (filtroAba === "aberto" && t.status !== "aberto" && t.status !== "em_andamento") return false;
+      if (filtroAba === "respondido" && t.status !== "respondido") return false;
+      if (filtroAba === "finalizado" && t.status !== "finalizado" && t.status !== "resolvido" && t.status !== "fechado") return false;
       if (!buscaTickets.trim()) return true;
       const termo = buscaTickets.toLowerCase();
       return (
         t.titulo.toLowerCase().includes(termo) ||
         t.motivo.toLowerCase().includes(termo) ||
         t.status.toLowerCase().includes(termo) ||
-        t.id.toLowerCase().includes(termo)
+        t.id.toLowerCase().includes(termo) ||
+        (t.users?.apelido || "").toLowerCase().includes(termo) ||
+        (t.users?.nome || "").toLowerCase().includes(termo)
       );
     });
   }, [tickets, filtroAba, buscaTickets]);
@@ -439,14 +481,18 @@ export default function TicketsPage() {
   };
 
   return (
-    <div className={`space-y-6 pb-20 max-w-7xl mx-auto transition-all duration-500 ${visible ? "opacity-100" : "opacity-0"}`}>
+    <div className={`space-y-4 sm:space-y-6 pb-8 max-w-7xl mx-auto transition-all duration-500 ${visible ? "opacity-100" : "opacity-0"}`}>
       {/* ═══ CABEÇALHO HERO COM SELO DE PRIVACIDADE & BLINDAGEM ═══ */}
-      <div className="bg-bat-bg-card border border-bat-border rounded-3xl p-6 sm:p-8 relative overflow-hidden shadow-2xl space-y-4">
+      <div className={`bg-bat-bg-card border border-bat-border rounded-3xl p-4 sm:p-7 relative overflow-hidden shadow-2xl space-y-4 ${verDetalheNoCelular ? "hidden lg:block" : "block"}`}>
         <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="space-y-2">
-            <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-bat-gold-400/10 border border-bat-gold-400/30 text-bat-gold-400 text-xs font-mono font-bold uppercase tracking-wider">
-              <span className="w-2 h-2 rounded-full bg-bat-gold-400 animate-pulse" />
-              Canal de Atendimento Privado · Soldado {user?.apelido || "BatCaverna"}
+          <div className="space-y-2 min-w-0">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-2xl sm:rounded-full bg-bat-gold-400/10 border border-bat-gold-400/30 text-bat-gold-400 text-[10px] sm:text-xs font-mono font-bold uppercase tracking-wider max-w-full">
+              <span className="w-2 h-2 rounded-full bg-bat-gold-400 animate-pulse shrink-0" />
+              <span className="truncate">
+                {ehAdmin
+                  ? `Central de Atendimento Admin · ${user?.apelido || "Comando"}`
+                  : `Canal de Atendimento Privado · ${user?.apelido || "BatCaverna"}`}
+              </span>
             </div>
 
             <h1 className="heading text-2xl sm:text-4xl text-bat-text font-black tracking-tight">
@@ -454,7 +500,9 @@ export default function TicketsPage() {
             </h1>
 
             <p className="text-bat-text-secondary text-xs sm:text-sm max-w-2xl leading-relaxed">
-              Tire dúvidas pedagógicas, relate inconsistências ou fale diretamente com a equipe do Comando BatCaverna.
+              {ehAdmin
+                ? "Visualização administrativa de todos os chamados abertos pelos alunos. Toque em qualquer protocolo para responder."
+                : "Tire dúvidas pedagógicas, relate inconsistências ou fale diretamente com a equipe do Comando BatCaverna."}
             </p>
           </div>
 
@@ -463,8 +511,9 @@ export default function TicketsPage() {
               setCriandoTicket(true);
               setTicketAbertoId(null);
               setTicketDetalhe(null);
+              setVerDetalheNoCelular(true);
             }}
-            className="btn-primary py-3 px-6 text-xs sm:text-sm font-bold shrink-0 flex items-center justify-center gap-2 shadow-lg shadow-bat-gold-400/20 cursor-pointer self-start sm:self-auto"
+            className="btn-primary py-2.5 px-5 text-xs sm:text-sm font-bold shrink-0 flex items-center justify-center gap-2 shadow-lg shadow-bat-gold-400/20 cursor-pointer w-full sm:w-auto"
           >
             <span>＋</span>
             <span>Abrir Novo Chamado</span>
@@ -476,10 +525,10 @@ export default function TicketsPage() {
           <span className="text-xl shrink-0 p-1 rounded-lg bg-bat-gold-400/10 text-bat-gold-400">
             🔒
           </span>
-          <div className="space-y-0.5">
-            <h4 className="font-bold text-bat-text text-xs flex items-center gap-2">
+          <div className="space-y-0.5 min-w-0">
+            <h4 className="font-bold text-bat-text text-xs flex flex-wrap items-center gap-2">
               <span>Isolamento e Sigilo Absoluto dos Chamados</span>
-              <span className="text-[10px] px-2 py-0.2 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-mono font-semibold">
+              <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-mono font-semibold">
                 100% Confidencial
               </span>
             </h4>
@@ -494,23 +543,23 @@ export default function TicketsPage() {
         <div className="absolute right-0 top-0 bottom-0 w-1/3 bg-gradient-to-l from-bat-gold-400/10 via-bat-gold-400/5 to-transparent pointer-events-none" />
       </div>
 
-      {/* ═══ CONTAINER PRINCIPAL (LISTA + CONVERSA) ═══ */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 min-h-[640px]">
-        {/* ─── LATERAL ESQUERDA: LISTA DE CHAMADOS DO ALUNO (4 COLUNAS) ─── */}
-        <div className="lg:col-span-4 flex flex-col bg-bat-bg-card border border-bat-border rounded-3xl p-4 sm:p-5 shadow-xl space-y-3">
+      {/* ═══ CONTAINER PRINCIPAL (LISTA + CONVERSA MASTER-DETAIL) ═══ */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:min-h-[620px]">
+        {/* ─── LATERAL ESQUERDA: LISTA DE CHAMADOS (4 COLUNAS) ─── */}
+        <div className={`lg:col-span-4 flex-col bg-bat-bg-card border border-bat-border rounded-3xl p-4 sm:p-5 shadow-xl space-y-3 ${verDetalheNoCelular ? "hidden lg:flex" : "flex"}`}>
           {/* Topo da lista com contadores e abas */}
           <div className="space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-mono font-bold uppercase tracking-wider text-bat-text-muted">
-                Seus Protocolos ({tickets.length})
+                {ehAdmin ? `Todos Protocolos (${tickets.length})` : `Seus Protocolos (${tickets.length})`}
               </span>
-              <span className="text-[10px] text-emerald-400 font-bold bg-emerald-500/10 px-2.5 py-0.5 rounded-full border border-emerald-500/20">
+              <span className="text-[10px] text-emerald-400 font-bold bg-emerald-500/10 px-2.5 py-0.5 rounded-full border border-emerald-500/20 shrink-0">
                 Sincronizado
               </span>
             </div>
 
-            {/* Abas Rápidas de Status */}
-            <div className="grid grid-cols-4 gap-1 p-1 bg-bat-bg-primary rounded-xl border border-bat-border/60 text-[11px] font-bold">
+            {/* Abas Rápidas de Status (responsivo 2x2 no celular, 4 col no desktop) */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 bg-bat-bg-primary rounded-xl border border-bat-border/60 text-[11px] font-bold">
               <button
                 onClick={() => setFiltroAba("todos")}
                 className={`py-1.5 rounded-lg transition-all cursor-pointer truncate ${
@@ -605,6 +654,7 @@ export default function TicketsPage() {
                     onClick={() => {
                       setCriandoTicket(false);
                       setTicketAbertoId(t.id);
+                      setVerDetalheNoCelular(true);
                     }}
                     className={`w-full p-3.5 rounded-2xl text-left border transition-all cursor-pointer relative ${
                       ativo
@@ -612,7 +662,7 @@ export default function TicketsPage() {
                         : "bg-bat-bg-primary/70 border-bat-border/70 hover:border-bat-gold-400/40 hover:bg-bat-bg-secondary/40"
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 mb-1.5">
                       <span className="font-mono text-[10px] font-bold text-bat-gold-400 bg-bat-bg-card px-2 py-0.5 rounded border border-bat-gold-400/20">
                         {protocolo}
                       </span>
@@ -632,12 +682,18 @@ export default function TicketsPage() {
                       {t.titulo}
                     </h4>
 
+                    {ehAdmin && (t.users?.apelido || t.users?.nome) && (
+                      <p className="text-[11px] text-bat-text-secondary truncate mb-1">
+                        👤 {t.users.apelido || t.users.nome}
+                      </p>
+                    )}
+
                     <div className="flex items-center justify-between text-[10px] text-bat-text-muted mt-2 pt-2 border-t border-bat-border/40 font-mono">
-                      <span className="flex items-center gap-1">
+                      <span className="flex items-center gap-1 truncate">
                         <span>{categoria.icon}</span>
-                        <span>{categoria.label}</span>
+                        <span className="truncate">{categoria.label}</span>
                       </span>
-                      <span>{new Date(t.criado_em).toLocaleDateString("pt-BR")}</span>
+                      <span className="shrink-0">{new Date(t.criado_em).toLocaleDateString("pt-BR")}</span>
                     </div>
                   </button>
                 );
@@ -647,11 +703,21 @@ export default function TicketsPage() {
         </div>
 
         {/* ─── ÁREA PRINCIPAL: CHAT DE ATENDIMENTO OU FORMULÁRIO (8 COLUNAS) ─── */}
-        <div className="lg:col-span-8 flex flex-col bg-bat-bg-card border border-bat-border rounded-3xl overflow-hidden shadow-xl">
+        <div className={`lg:col-span-8 flex-col bg-bat-bg-card border border-bat-border rounded-3xl overflow-hidden shadow-xl ${verDetalheNoCelular ? "flex" : "hidden lg:flex"}`}>
           {criandoTicket ? (
             /* ═══ FORMULÁRIO DE NOVO CHAMADO ═══ */
-            <div className="p-6 sm:p-8 space-y-6 flex-1 flex flex-col justify-center max-w-2xl mx-auto w-full animate-fade-in">
+            <div className="p-4 sm:p-8 space-y-5 flex-1 flex flex-col justify-center max-w-2xl mx-auto w-full animate-fade-in">
               <div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCriandoTicket(false);
+                    setVerDetalheNoCelular(false);
+                  }}
+                  className="lg:hidden mb-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-bat-bg-secondary border border-bat-border text-xs font-bold text-bat-gold-400 cursor-pointer"
+                >
+                  ← Voltar aos protocolos
+                </button>
                 <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-bat-gold-400/10 text-bat-gold-400 text-xs font-bold uppercase tracking-wider mb-2">
                   <span>🚀</span>
                   <span>Abertura de Protocolo Individual</span>
@@ -758,51 +824,55 @@ export default function TicketsPage() {
             </div>
           ) : ticketDetalhe ? (
             /* ═══ CONVERSA DO TICKET (EXPERIÊNCIA DE SUPORTE EM TEMPO REAL) ═══ */
-            <div className="flex flex-col h-full min-h-[580px]">
+            <div className="flex flex-col h-[calc(100dvh-11rem)] lg:h-full lg:min-h-[580px]">
               {/* Header do Chamado Selecionado */}
-              <div className="px-6 py-4 border-b border-bat-border bg-bat-bg-primary/80 backdrop-blur-md flex flex-wrap items-center justify-between gap-3 shrink-0">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-11 h-11 rounded-2xl bg-bat-gold-400/10 border border-bat-gold-400/30 flex items-center justify-center text-xl shrink-0 text-bat-gold-400 shadow-sm">
+              <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-bat-border bg-bat-bg-primary/80 backdrop-blur-md flex flex-wrap items-center justify-between gap-3 shrink-0">
+                <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+                  <button
+                    onClick={() => setVerDetalheNoCelular(false)}
+                    className="lg:hidden shrink-0 w-9 h-9 rounded-xl bg-bat-bg-secondary border border-bat-border text-bat-gold-400 font-bold cursor-pointer flex items-center justify-center"
+                    aria-label="Voltar aos protocolos"
+                  >
+                    ←
+                  </button>
+                  <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-bat-gold-400/10 border border-bat-gold-400/30 flex items-center justify-center text-lg sm:text-xl shrink-0 text-bat-gold-400 shadow-sm">
                     {obterBadgeCategoria(ticketDetalhe.titulo, ticketDetalhe.motivo).icon}
                   </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-mono text-xs font-bold text-bat-gold-400 bg-bat-bg-card px-2 py-0.5 rounded border border-bat-gold-400/20">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+                      <span className="font-mono text-[10px] sm:text-xs font-bold text-bat-gold-400 bg-bat-bg-card px-2 py-0.5 rounded border border-bat-gold-400/20">
                         #TKT-{ticketDetalhe.id.slice(0, 8).toUpperCase()}
                       </span>
-                      <h3 className="heading text-sm sm:text-base text-bat-text font-bold truncate max-w-md">
-                        {ticketDetalhe.titulo}
-                      </h3>
-                      <span
-                        className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold border ${
-                          STATUS_CONFIG[ticketDetalhe.status]?.bg || ""
-                        } ${STATUS_CONFIG[ticketDetalhe.status]?.text || ""} ${
-                          STATUS_CONFIG[ticketDetalhe.status]?.border || ""
-                        }`}
-                      >
-                        {STATUS_CONFIG[ticketDetalhe.status]?.icon}{" "}
-                        {STATUS_CONFIG[ticketDetalhe.status]?.label}
-                      </span>
+                      {(() => {
+                        const st = STATUS_CONFIG[ticketDetalhe.status] || STATUS_CONFIG.aberto;
+                        return (
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${st.bg} ${st.text} ${st.border}`}>
+                            {st.icon} {st.label}
+                          </span>
+                        );
+                      })()}
                     </div>
-
-                    <p className="text-[11px] text-bat-text-muted flex items-center gap-2 mt-1 font-mono">
+                    <h3 className="heading text-sm sm:text-base text-bat-text font-bold truncate max-w-full mt-1">
+                      {ticketDetalhe.titulo}
+                    </h3>
+                    <p className="text-[11px] text-bat-text-muted flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 font-mono">
+                      {ehAdmin && (ticketDetalhe.users?.apelido || ticketDetalhe.users?.nome) && (
+                        <span className="text-bat-gold-400 font-sans font-semibold">
+                          👤 {ticketDetalhe.users.apelido || ticketDetalhe.users.nome}
+                        </span>
+                      )}
                       <span>Aberto em {new Date(ticketDetalhe.criado_em).toLocaleDateString("pt-BR")}</span>
-                      <span>·</span>
-                      <span className="text-emerald-400 flex items-center gap-1 font-sans">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                        Canal Direto de Atendimento
-                      </span>
                     </p>
                   </div>
                 </div>
 
-                {/* Botão de Encerramento pelo Aluno */}
-                {ticketDetalhe.status !== "finalizado" && (
+                {/* Botão de Encerramento */}
+                {ticketDetalhe.status !== "finalizado" && ticketDetalhe.status !== "resolvido" && ticketDetalhe.status !== "fechado" && (
                   <button
                     onClick={handleFinalizarTicket}
                     disabled={finalizandoTicket}
-                    className="px-3.5 py-1.5 rounded-xl bg-bat-bg-secondary border border-bat-border hover:border-emerald-500/40 text-xs font-semibold text-bat-text-muted hover:text-emerald-400 transition-all cursor-pointer flex items-center gap-1.5"
-                    title="Se sua dúvida ou problema já foi resolvido, marque o chamado como concluído."
+                    className="w-full sm:w-auto justify-center px-3.5 py-1.5 rounded-xl bg-bat-bg-secondary border border-bat-border hover:border-emerald-500/40 text-xs font-semibold text-bat-text-muted hover:text-emerald-400 transition-all cursor-pointer flex items-center gap-1.5"
+                    title="Marcar chamado como concluído"
                   >
                     <span>✓</span>
                     <span>{finalizandoTicket ? "Concluindo..." : "Marcar como Resolvido"}</span>
@@ -811,7 +881,10 @@ export default function TicketsPage() {
               </div>
 
               {/* Mensagens Roláveis */}
-              <div className="flex-1 p-5 sm:p-6 overflow-y-auto space-y-4 bg-gradient-to-b from-bat-bg-primary/20 via-bat-bg-card to-bat-bg-card max-h-[460px]">
+              <div
+                ref={mensagensContainerRef}
+                className="flex-1 min-h-0 p-4 sm:p-6 overflow-y-auto space-y-4 bg-gradient-to-b from-bat-bg-primary/20 via-bat-bg-card to-bat-bg-card"
+              >
                 {loadingDetalhe && (!ticketDetalhe.mensagens || ticketDetalhe.mensagens.length === 0) ? (
                   <div className="space-y-4 py-8 animate-pulse">
                     <div className="flex justify-end">
@@ -827,7 +900,16 @@ export default function TicketsPage() {
                   </div>
                 ) : (
                   ticketDetalhe.mensagens.map((msg, index) => {
-                    const ehUsuario = msg.autor_role === "usuario";
+                    const ehMinhaMensagem = ehAdmin
+                      ? msg.autor_role === "admin"
+                      : msg.autor_role === "usuario";
+                    const nomeRemetente = ehMinhaMensagem
+                      ? ehAdmin
+                        ? "Você (Comando)"
+                        : "Você"
+                      : msg.autor_role === "admin"
+                      ? "🛡️ Comando BatCaverna"
+                      : msg.autor?.apelido || ticketDetalhe.users?.apelido || "Aluno";
                     const anterior = ticketDetalhe.mensagens?.[index - 1];
                     const mudouDia = !anterior || !ehMesmoDia(anterior.enviado_em, msg.enviado_em);
 
@@ -842,21 +924,23 @@ export default function TicketsPage() {
                           </div>
                         )}
 
-                        <div className={`flex items-end gap-2.5 ${ehUsuario ? "justify-end" : "justify-start"}`}>
-                          {/* Avatar do Suporte (quando mensagem do admin) */}
-                          {!ehUsuario && (
-                            <div
-                              className="w-8 h-8 rounded-full bg-gradient-to-br from-indigo-500 to-purple-600 border border-indigo-400/40 flex items-center justify-center text-xs text-white shrink-0 shadow-md mb-1"
-                              title="Comando BatCaverna"
-                            >
-                              🛡️
+                        <div className={`flex items-end gap-2 ${ehMinhaMensagem ? "justify-end" : "justify-start"}`}>
+                          {!ehMinhaMensagem && (
+                            <div className="w-8 h-8 rounded-full bg-gradient-to-br from-indigo-500 to-purple-600 border border-indigo-400/40 flex items-center justify-center text-xs text-white shrink-0 shadow-md mb-1 overflow-hidden">
+                              {msg.autor_role === "admin" ? (
+                                "🛡️"
+                              ) : msg.autor?.avatar_url ? (
+                                <img src={msg.autor.avatar_url} alt="" className="w-full h-full object-cover" />
+                              ) : (
+                                nomeRemetente[0]?.toUpperCase()
+                              )}
                             </div>
                           )}
 
                           {/* Balão da Mensagem */}
                           <div
-                            className={`max-w-[85%] sm:max-w-[75%] px-4 py-3 text-xs leading-relaxed shadow-lg transition-all ${
-                              ehUsuario
+                            className={`max-w-[85%] sm:max-w-[75%] px-3.5 sm:px-4 py-2.5 sm:py-3 text-xs leading-relaxed shadow-lg transition-all ${
+                              ehMinhaMensagem
                                 ? "bg-gradient-to-br from-bat-gold-400 via-bat-gold-400 to-amber-400 text-black font-medium rounded-2xl rounded-br-xs shadow-bat-gold-400/10"
                                 : "bg-bat-bg-card border border-bat-border/90 text-bat-text rounded-2xl rounded-bl-xs"
                             }`}
@@ -864,14 +948,14 @@ export default function TicketsPage() {
                             <div className="flex items-center justify-between gap-3 mb-1.5 pb-1 border-b border-black/10 dark:border-white/10">
                               <span
                                 className={`font-bold text-[11px] flex items-center gap-1 ${
-                                  ehUsuario ? "text-black" : "text-bat-gold-400"
+                                  ehMinhaMensagem ? "text-black" : "text-bat-gold-400"
                                 }`}
                               >
-                                {ehUsuario ? "Você" : "🛡️ Comando BatCaverna"}
+                                {nomeRemetente}
                               </span>
                               <span
                                 className={`text-[10px] font-mono ${
-                                  ehUsuario ? "text-black/70" : "text-bat-text-muted"
+                                  ehMinhaMensagem ? "text-black/70" : "text-bat-text-muted"
                                 }`}
                               >
                                 {new Date(msg.enviado_em).toLocaleTimeString("pt-BR", {
@@ -886,8 +970,7 @@ export default function TicketsPage() {
                             </p>
                           </div>
 
-                          {/* Avatar do Aluno */}
-                          {ehUsuario && (
+                          {ehMinhaMensagem && (
                             <div
                               className="w-8 h-8 rounded-full bg-bat-gold-400/20 border border-bat-gold-400/40 flex items-center justify-center text-xs font-bold text-bat-gold-400 shrink-0 shadow-md mb-1 overflow-hidden"
                               title={user?.apelido || "Você"}
@@ -908,11 +991,11 @@ export default function TicketsPage() {
               </div>
 
               {/* Barra de Digitação */}
-              <div className="p-4 border-t border-bat-border bg-bat-bg-primary/95 shrink-0">
-                {ticketDetalhe.status === "finalizado" ? (
-                  <div className="p-3.5 text-center text-xs text-bat-text-muted bg-bat-bg-card rounded-2xl border border-bat-border/80 flex items-center justify-center gap-2">
+              <div className="p-3 sm:p-4 border-t border-bat-border bg-bat-bg-primary/95 shrink-0">
+                {ticketDetalhe.status === "finalizado" || ticketDetalhe.status === "resolvido" || ticketDetalhe.status === "fechado" ? (
+                  <div className="p-3 text-center text-xs text-bat-text-muted bg-bat-bg-card rounded-2xl border border-bat-border/80 flex items-center justify-center gap-2">
                     <span>🔒</span>
-                    <span>Este chamado foi concluído. Caso tenha uma nova dúvida, abra um novo protocolo acima.</span>
+                    <span>Este chamado foi concluído. Caso tenha uma nova dúvida, abra um novo protocolo.</span>
                   </div>
                 ) : (
                   <form onSubmit={handleEnviarMensagem} className="flex items-center gap-2">
@@ -920,16 +1003,16 @@ export default function TicketsPage() {
                       type="text"
                       value={novaMensagem}
                       onChange={(e) => setNovaMensagem(e.target.value)}
-                      placeholder="Escreva sua mensagem para a equipe do Comando BatCaverna..."
-                      className="min-w-0 flex-1 bg-bat-bg-card border border-bat-border focus:border-bat-gold-400/80 rounded-2xl px-4 py-3 text-xs sm:text-sm text-bat-text placeholder-bat-text-muted focus:outline-none transition-all shadow-inner"
+                      placeholder={ehAdmin ? "Responder ao aluno..." : "Escreva sua mensagem para o suporte..."}
+                      className="min-w-0 flex-1 bg-bat-bg-card border border-bat-border focus:border-bat-gold-400/80 rounded-2xl px-3.5 sm:px-4 py-2.5 sm:py-3 text-xs sm:text-sm text-bat-text placeholder-bat-text-muted focus:outline-none transition-all shadow-inner"
                       disabled={enviandoMensagem}
                     />
                     <button
                       type="submit"
                       disabled={enviandoMensagem || !novaMensagem.trim()}
-                      className="btn-primary py-3 px-5 sm:px-6 text-xs font-bold shrink-0 rounded-2xl flex items-center gap-1.5 shadow-md shadow-bat-gold-400/20 disabled:opacity-40 cursor-pointer"
+                      className="btn-primary py-2.5 sm:py-3 px-4 sm:px-6 text-xs font-bold shrink-0 rounded-2xl flex items-center gap-1.5 shadow-md shadow-bat-gold-400/20 disabled:opacity-40 cursor-pointer"
                     >
-                      <span>{enviandoMensagem ? "Enviando..." : "Enviar"}</span>
+                      <span>{enviandoMensagem ? "..." : "Enviar"}</span>
                       <span>⚡</span>
                     </button>
                   </form>

@@ -54,9 +54,16 @@ class SessionManager(context: Context) {
         }
     }
 
+    private fun sanitizeForStorage(user: UserProfile): UserProfile {
+        // Evita salvar payloads base64 gigantes de banner/avatar no EncryptedSharedPreferences
+        val safeBanner = user.banner_url?.takeIf { !it.startsWith("data:") || it.length < 60_000 }
+        val safeAvatar = user.avatar_url?.takeIf { !it.startsWith("data:") || it.length < 180_000 }
+        return user.copy(avatar_url = safeAvatar, banner_url = safeBanner)
+    }
+
     @Synchronized
     fun saveUser(user: UserProfile) {
-        prefs.edit().putString(KEY_USER_JSON, gson.toJson(user)).apply()
+        prefs.edit().putString(KEY_USER_JSON, gson.toJson(sanitizeForStorage(user))).apply()
     }
 
     @Synchronized
@@ -66,7 +73,7 @@ class SessionManager(context: Context) {
             if (!refreshToken.isNullOrBlank()) {
                 putString(KEY_REFRESH_TOKEN, refreshToken)
             }
-            putString(KEY_USER_JSON, gson.toJson(user))
+            putString(KEY_USER_JSON, gson.toJson(sanitizeForStorage(user)))
             apply()
         }
     }

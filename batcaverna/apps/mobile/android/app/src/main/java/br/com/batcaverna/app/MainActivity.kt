@@ -27,6 +27,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
@@ -42,6 +44,8 @@ import br.com.batcaverna.app.ui.screens.*
 import br.com.batcaverna.app.ui.theme.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+private const val IDLE_TIMEOUT_MS = 120_000L // 2 minutos de ociosidade — mesma regra anti-farm da Web
 
 private data class NotificationDeepLink(
     val targetTab: BatTab? = null,
@@ -125,25 +129,126 @@ private fun BatCavernaNativeRoot(
     var unreadNotifCount by remember { mutableIntStateOf(0) }
     var revisoesVencidasCount by remember { mutableIntStateOf(0) }
 
-    // Sessão de estudo ao vivo (persiste entre abas + envia heartbeat a cada 30s)
-    var studyActive by remember { mutableStateOf(false) }
+    // ─── Motor Anti-Farm de Estudo (paridade 1:1 com StudySessionWidget.tsx) ──
+    // Só conta tempo em telas de estudo reais + interação real + app em primeiro plano + <2min ocioso.
+    var studySessionActive by remember { mutableStateOf(false) }
+    var studyPaused by remember { mutableStateOf(true) }
+    var studyManuallyPaused by remember { mutableStateOf(false) }
     var studySeconds by remember { mutableLongStateOf(0L) }
-    var studyMultiplicador by remember { mutableDoubleStateOf(1.0) }
     var sincroniaAtiva by remember { mutableStateOf(false) }
     var boosterSegundosUsados by remember { mutableIntStateOf(0) }
+    var lastInteractionMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var appInForeground by remember { mutableStateOf(true) }
+    var startEmAndamento by remember { mutableStateOf(false) }
+    var ultimaDuracaoSincronizada by remember { mutableLongStateOf(0L) }
 
-    // Permissão de notificações Android 13+ (atualiza também ao voltar das Configurações)
+    val isInStudyRoute = remember(activeTab, subPageWeb) {
+        val sub = subPageWeb?.second
+        if (sub != null) {
+            sub.contains("/trilha") || sub.contains("/teoria") || sub.contains("/assuntos")
+        } else {
+            activeTab.isStudyRoute
+        }
+    }
+
+    // Permissão de notificações Android 13+
     var notifPermissionGranted by remember { mutableStateOf(BatNotificationHelper.hasPermission(context)) }
     var globalFeedback by remember { mutableStateOf<String?>(null) }
 
+    val api = remember {
+        ApiClient.getApi(sessionManager) {
+            loggedIn = false
+            user = null
+        }
+    }
+
+    fun flushHeartbeatSilencioso() {
+        if (!loggedIn || !studySessionActive || studySeconds <= ultimaDuracaoSincronizada) return
+        val durAtual = studySeconds
+        scope.launch {
+            try {
+                val hb = api.heartbeatStudySession(
+                    StudyHeartbeatRequest(
+                        duracao_segundos = durAtual,
+                        dispositivo = "app",
+                        booster_segundos_usados = boosterSegundosUsados
+                    )
+                )
+                val hbData = hb.body()?.data
+                if (hb.isSuccessful && hbData != null) {
+                    ultimaDuracaoSincronizada = durAtual
+                    sincroniaAtiva = hbData.sincronia_esquadrao || hbData.booster_ativo
+                    val uAtual = user
+                    if (uAtual != null && hbData.xp_total != null && hbData.xp_total > uAtual.xp_total) {
+                        val updated = uAtual.copy(
+                            xp_total = hbData.xp_total,
+                            nivel_atual = hbData.nivel?.nivel ?: uAtual.nivel_atual
+                        )
+                        user = updated
+                        sessionManager.saveUser(updated)
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+    }
+
+    // Chamado APENAS por atividade real de estudo dentro de uma tela de estudo
+    fun registrarAtividadeRealDeEstudo() {
+        if (!loggedIn || !appInForeground || !isInStudyRoute) return
+        lastInteractionMs = System.currentTimeMillis()
+
+        if (!studySessionActive && !startEmAndamento) {
+            startEmAndamento = true
+            scope.launch {
+                try {
+                    val res = api.startStudySession(StudyStartRequest(dispositivo = "app"))
+                    val data = res.body()?.data
+                    if (res.isSuccessful && data != null) {
+                        studySessionActive = true
+                        studySeconds = maxOf(studySeconds, data.duracao_segundos)
+                        ultimaDuracaoSincronizada = studySeconds
+                        studyPaused = false
+                        studyManuallyPaused = false
+                    }
+                } catch (_: Exception) {
+                } finally {
+                    startEmAndamento = false
+                }
+            }
+        } else if (studySessionActive && studyPaused && !studyManuallyPaused) {
+            studyPaused = false
+        }
+    }
+
+    // Lifecycle: pausa imediatamente ao minimizar/bloquear tela e atualiza status de notificações ao voltar
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                notifPermissionGranted = BatNotificationHelper.hasPermission(context)
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    appInForeground = true
+                    lastInteractionMs = System.currentTimeMillis()
+                    notifPermissionGranted = BatNotificationHelper.hasPermission(context)
+                }
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                    appInForeground = false
+                    if (studySessionActive && !studyPaused) {
+                        studyPaused = true
+                        flushHeartbeatSilencioso()
+                    }
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Saiu de tela de estudo -> pausa imediatamente (regra anti-farm da Web)
+    LaunchedEffect(isInStudyRoute) {
+        if (!isInStudyRoute && studySessionActive && !studyPaused) {
+            studyPaused = true
+            flushHeartbeatSilencioso()
+        }
     }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -169,7 +274,9 @@ private fun BatCavernaNativeRoot(
     }
 
     fun openRouteSmart(titulo: String, rota: String) {
-        val matchingTab = BatTab.fromWebPath(rota)
+        // Se houver query string (ex.: /chat?amigo=UUID), preserva a URL exata em subPageWeb
+        val temQueryCustom = rota.contains("?") && rota != "/perfil?tab=config"
+        val matchingTab = if (!temQueryCustom) BatTab.fromWebPath(rota) else null
         if (matchingTab != null) {
             subPageWeb = null
             activeTab = matchingTab
@@ -178,46 +285,7 @@ private fun BatCavernaNativeRoot(
         }
     }
 
-    val api = remember {
-        ApiClient.getApi(sessionManager) {
-            loggedIn = false
-            user = null
-        }
-    }
-
-    fun iniciarSessaoEstudo() {
-        if (studyActive) return
-        scope.launch {
-            try {
-                val res = api.startStudySession(StudyStartRequest(dispositivo = "app"))
-                val data = res.body()?.data
-                if (res.isSuccessful && data != null) {
-                    studyActive = true
-                    studySeconds = data.duracao_segundos
-                    studyMultiplicador = data.multiplicador
-                    globalFeedback = "Sessão de estudo iniciada! Foco total."
-                }
-            } catch (_: Exception) {
-                globalFeedback = "Não foi possível iniciar o cronômetro agora."
-            }
-        }
-    }
-
-    fun finalizarSessaoEstudo() {
-        if (!studyActive) return
-        scope.launch {
-            try {
-                api.stopStudySession()
-                studyActive = false
-                sincroniaAtiva = false
-                globalFeedback = "Sessão de estudo finalizada e salva!"
-            } catch (_: Exception) {
-                studyActive = false
-            }
-        }
-    }
-
-    // Solicita permissão Android 13+, agenda WorkManager e recupera sessão de estudo ativa ao logar
+    // Ao logar: solicita permissão Android 13+, agenda WorkManager e recupera duração da sessão ativa (em PAUSA até estudar!)
     LaunchedEffect(loggedIn) {
         if (loggedIn) {
             requestNotificationPermissionIfNeeded()
@@ -226,13 +294,15 @@ private fun BatCavernaNativeRoot(
                 val statusRes = api.getStudyStatus()
                 val ativa = statusRes.body()?.data?.sessao_ativa
                 if (statusRes.isSuccessful && ativa != null) {
-                    studyActive = true
+                    studySessionActive = true
                     studySeconds = ativa.duracao_segundos
-                    studyMultiplicador = ativa.multiplicador
+                    ultimaDuracaoSincronizada = ativa.duracao_segundos
+                    studyPaused = true // Nunca conta na Dashboard — só retoma em tela de estudo!
                 }
             } catch (_: Exception) {}
         } else {
-            studyActive = false
+            studySessionActive = false
+            studyPaused = true
             studySeconds = 0L
             NotificationSyncWorker.cancelPeriodicSync(context)
         }
@@ -242,9 +312,13 @@ private fun BatCavernaNativeRoot(
     LaunchedEffect(deepLink, loggedIn) {
         if (loggedIn && deepLink != null) {
             subPageWeb = null
-            deepLink.targetTab?.let { activeTab = it }
+            if (deepLink.autoStartStudy) {
+                // Direciona para tela de estudo real (Questões) em vez de farmar na Dashboard
+                activeTab = BatTab.QUESTOES
+            } else {
+                deepLink.targetTab?.let { activeTab = it }
+            }
             if (deepLink.openNotifications) showNotificacoesSheet = true
-            if (deepLink.autoStartStudy) iniciarSessaoEstudo()
             onConsumeDeepLink()
         }
     }
@@ -266,41 +340,29 @@ private fun BatCavernaNativeRoot(
         }
     }
 
-    // Cronômetro de estudo (tick a cada 1s + heartbeat no servidor a cada 30s)
-    LaunchedEffect(loggedIn, studyActive) {
-        if (!loggedIn || !studyActive) return@LaunchedEffect
+    // Ticker Anti-Farm (1s) + Detecção de Ociosidade (2 min) + Heartbeat (30s)
+    LaunchedEffect(loggedIn, studySessionActive, studyPaused, isInStudyRoute, appInForeground) {
+        if (!loggedIn || !studySessionActive || studyPaused || !isInStudyRoute || !appInForeground) {
+            return@LaunchedEffect
+        }
         var segundosDesdeHeartbeat = 0
-        while (studyActive) {
+        while (studySessionActive && !studyPaused && isInStudyRoute && appInForeground) {
             delay(1000L)
+
+            // Pausa automaticamente após 2 minutos sem toque/interação
+            if (System.currentTimeMillis() - lastInteractionMs >= IDLE_TIMEOUT_MS) {
+                studyPaused = true
+                flushHeartbeatSilencioso()
+                break
+            }
+
             studySeconds += 1L
             segundosDesdeHeartbeat += 1
             if (sincroniaAtiva) boosterSegundosUsados += 1
 
             if (segundosDesdeHeartbeat >= 30) {
                 segundosDesdeHeartbeat = 0
-                try {
-                    val hb = api.heartbeatStudySession(
-                        StudyHeartbeatRequest(
-                            duracao_segundos = studySeconds,
-                            dispositivo = "app",
-                            booster_segundos_usados = boosterSegundosUsados
-                        )
-                    )
-                    val hbData = hb.body()?.data
-                    if (hb.isSuccessful && hbData != null) {
-                        studyMultiplicador = hbData.multiplicador
-                        sincroniaAtiva = hbData.sincronia_esquadrao || hbData.booster_ativo
-                        val uAtual = user
-                        if (uAtual != null && hbData.xp_total != null && hbData.xp_total > uAtual.xp_total) {
-                            val updated = uAtual.copy(
-                                xp_total = hbData.xp_total,
-                                nivel_atual = hbData.nivel?.nivel ?: uAtual.nivel_atual
-                            )
-                            user = updated
-                            sessionManager.saveUser(updated)
-                        }
-                    }
-                } catch (_: Exception) {}
+                flushHeartbeatSilencioso()
             }
         }
     }
@@ -318,7 +380,7 @@ private fun BatCavernaNativeRoot(
         return
     }
 
-    // Subpáginas específicas fora do dock principal (ex.: Trilha/Edital de um concurso específico)
+    // Subpáginas específicas fora do dock principal (ex.: Trilha/Edital ou DM direta /chat?amigo=...)
     val currentSubPage = subPageWeb
     if (currentSubPage != null) {
         WebModuleScreen(
@@ -340,17 +402,46 @@ private fun BatCavernaNativeRoot(
         modifier = Modifier
             .fillMaxSize()
             .background(BatBg)
+            // Detecta toques reais apenas em telas de estudo para o timer anti-farm
+            .pointerInput(isInStudyRoute) {
+                awaitPointerEventScope {
+                    while (true) {
+                        awaitPointerEvent(PointerEventPass.Initial)
+                        if (isInStudyRoute) {
+                            lastInteractionMs = System.currentTimeMillis()
+                            if (studySessionActive && studyPaused && !studyManuallyPaused) {
+                                studyPaused = false
+                            }
+                        }
+                    }
+                }
+            }
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Top Bar Oficial BatCaverna (logo oficial + timer vivo + sino com badge)
+            // Top Bar Oficial BatCaverna (logo oficial + badge anti-farm + sino com badge)
             AnimatedVisibility(visible = mostrarCromo) {
                 BatAppTopBar(
                     unreadNotifications = unreadNotifCount,
-                    studySessionActive = studyActive,
+                    studySessionActive = studySessionActive,
+                    studyPaused = studyPaused,
+                    isInStudyRoute = isInStudyRoute,
                     studySeconds = studySeconds,
                     sincroniaAtiva = sincroniaAtiva,
-                    onToggleStudy = {
-                        if (studyActive) finalizarSessaoEstudo() else iniciarSessaoEstudo()
+                    onStudyBadgeClick = {
+                        when {
+                            !studySessionActive -> activeTab = BatTab.CONCURSOS
+                            !isInStudyRoute -> activeTab = BatTab.QUESTOES
+                            studyPaused -> {
+                                studyManuallyPaused = false
+                                studyPaused = false
+                                lastInteractionMs = System.currentTimeMillis()
+                            }
+                            else -> {
+                                studyManuallyPaused = true
+                                studyPaused = true
+                                flushHeartbeatSilencioso()
+                            }
+                        }
                     },
                     onOpenNotifications = { showNotificacoesSheet = true }
                 )
@@ -365,6 +456,9 @@ private fun BatCavernaNativeRoot(
                 ) { tab ->
                     val embeddedPath = tab.webPath
                     if (embeddedPath != null) {
+                        LaunchedEffect(tab) {
+                            if (tab.isStudyRoute) registrarAtividadeRealDeEstudo()
+                        }
                         WebModuleScreen(
                             titulo = tab.fullTitle,
                             path = embeddedPath,
@@ -376,14 +470,6 @@ private fun BatCavernaNativeRoot(
                             BatTab.INICIO -> DashboardScreen(
                                 api = api,
                                 user = currentUser,
-                                studyActive = studyActive,
-                                studySeconds = studySeconds,
-                                studyMultiplicador = studyMultiplicador,
-                                sincroniaAtiva = sincroniaAtiva,
-                                onToggleStudy = {
-                                    if (studyActive) finalizarSessaoEstudo() else iniciarSessaoEstudo()
-                                },
-                                onStartStudy = { iniciarSessaoEstudo() },
                                 onUserUpdated = { updated ->
                                     user = updated
                                     sessionManager.saveUser(updated)
@@ -404,47 +490,65 @@ private fun BatCavernaNativeRoot(
                                     activeTab = BatTab.BIZUS
                                 },
                                 onGoConcursos = { activeTab = BatTab.CONCURSOS },
+                                onConversarAmigo = { amigoId ->
+                                    openRouteSmart("Chat & Squad", "/chat?amigo=$amigoId")
+                                },
                                 onOpenWebModule = { titulo, rota -> openRouteSmart(titulo, rota) }
                             )
 
-                            BatTab.QUESTOES -> QuestoesScreen(
-                                api = api,
-                                concursoInicial = concursoQuestoes,
-                                onXpChanged = { novoXp, novoNivel ->
-                                    val updated = currentUser.copy(
-                                        xp_total = novoXp,
-                                        nivel_atual = novoNivel ?: currentUser.nivel_atual
-                                    )
-                                    user = updated
-                                    sessionManager.saveUser(updated)
-                                }
-                            )
+                            BatTab.QUESTOES -> {
+                                LaunchedEffect(Unit) { registrarAtividadeRealDeEstudo() }
+                                QuestoesScreen(
+                                    api = api,
+                                    concursoInicial = concursoQuestoes,
+                                    onXpChanged = { novoXp, novoNivel ->
+                                        registrarAtividadeRealDeEstudo()
+                                        val updated = currentUser.copy(
+                                            xp_total = novoXp,
+                                            nivel_atual = novoNivel ?: currentUser.nivel_atual
+                                        )
+                                        user = updated
+                                        sessionManager.saveUser(updated)
+                                    }
+                                )
+                            }
 
                             BatTab.SIMULADO -> SimuladoScreen(
                                 api = api,
                                 concursoInicial = concursoSimulado,
                                 onXpChanged = { novoXp ->
+                                    registrarAtividadeRealDeEstudo()
                                     val updated = currentUser.copy(xp_total = novoXp)
                                     user = updated
                                     sessionManager.saveUser(updated)
                                 },
-                                onExamActiveChanged = { simuladoEmProva = it }
+                                onExamActiveChanged = { ativo ->
+                                    simuladoEmProva = ativo
+                                    if (ativo) registrarAtividadeRealDeEstudo()
+                                }
                             )
 
-                            BatTab.REVISOES -> RevisoesScreen(
-                                api = api,
-                                onXpChanged = { novoXp, novoNivel ->
-                                    val updated = currentUser.copy(
-                                        xp_total = novoXp,
-                                        nivel_atual = novoNivel ?: currentUser.nivel_atual
-                                    )
-                                    user = updated
-                                    sessionManager.saveUser(updated)
-                                },
-                                onVencidasChanged = { revisoesVencidasCount = it }
-                            )
+                            BatTab.REVISOES -> {
+                                LaunchedEffect(Unit) { registrarAtividadeRealDeEstudo() }
+                                RevisoesScreen(
+                                    api = api,
+                                    onXpChanged = { novoXp, novoNivel ->
+                                        registrarAtividadeRealDeEstudo()
+                                        val updated = currentUser.copy(
+                                            xp_total = novoXp,
+                                            nivel_atual = novoNivel ?: currentUser.nivel_atual
+                                        )
+                                        user = updated
+                                        sessionManager.saveUser(updated)
+                                    },
+                                    onVencidasChanged = { revisoesVencidasCount = it }
+                                )
+                            }
 
-                            BatTab.CADERNO -> CadernoErrosScreen(api = api)
+                            BatTab.CADERNO -> {
+                                LaunchedEffect(Unit) { registrarAtividadeRealDeEstudo() }
+                                CadernoErrosScreen(api = api)
+                            }
 
                             BatTab.BIZUS -> BizusScreen(
                                 api = api,
@@ -453,6 +557,7 @@ private fun BatCavernaNativeRoot(
 
                             BatTab.RANKING -> RankingConcursosScreen(
                                 api = api,
+                                currentUserId = currentUser.id,
                                 abaInicial = "ranking",
                                 onTreinarConcurso = { sigla ->
                                     concursoQuestoes = sigla
@@ -466,11 +571,15 @@ private fun BatCavernaNativeRoot(
                                     concursoBizus = sigla
                                     activeTab = BatTab.BIZUS
                                 },
-                                onAbrirEditalWeb = { titulo, rota -> openRouteSmart(titulo, rota) }
+                                onAbrirEditalWeb = { titulo, rota -> openRouteSmart(titulo, rota) },
+                                onConversarAmigo = { amigoId ->
+                                    openRouteSmart("Chat & Squad", "/chat?amigo=$amigoId")
+                                }
                             )
 
                             BatTab.CONCURSOS -> RankingConcursosScreen(
                                 api = api,
+                                currentUserId = currentUser.id,
                                 abaInicial = "concursos",
                                 onTreinarConcurso = { sigla ->
                                     concursoQuestoes = sigla
@@ -484,7 +593,10 @@ private fun BatCavernaNativeRoot(
                                     concursoBizus = sigla
                                     activeTab = BatTab.BIZUS
                                 },
-                                onAbrirEditalWeb = { titulo, rota -> openRouteSmart(titulo, rota) }
+                                onAbrirEditalWeb = { titulo, rota -> openRouteSmart(titulo, rota) },
+                                onConversarAmigo = { amigoId ->
+                                    openRouteSmart("Chat & Squad", "/chat?amigo=$amigoId")
+                                }
                             )
 
                             BatTab.PERFIL -> PerfilScreen(
@@ -493,19 +605,6 @@ private fun BatCavernaNativeRoot(
                                 user = currentUser,
                                 notificationsPermissionGranted = notifPermissionGranted,
                                 onRequestNotificationPermission = { requestNotificationPermissionIfNeeded() },
-                                onTestNotification = {
-                                    if (!BatNotificationHelper.hasPermission(context)) {
-                                        requestNotificationPermissionIfNeeded()
-                                        globalFeedback = "Autorize as notificações primeiro e toque em Testar novamente."
-                                    } else {
-                                        val ok = BatNotificationHelper.sendTestNotification(context)
-                                        globalFeedback = if (ok) {
-                                            "Notificação enviada! Puxe a barra de status do Android."
-                                        } else {
-                                            "Verifique as permissões de notificação do app nas Configurações."
-                                        }
-                                    }
-                                },
                                 onUserUpdated = { updated ->
                                     user = updated
                                     sessionManager.saveUser(updated)
@@ -593,22 +692,9 @@ private fun BatCavernaNativeRoot(
                 notificacoes = lista
                 unreadNotifCount = naoLidas
             },
-            onEntrarEmCombate = {
-                activeTab = BatTab.INICIO
-                iniciarSessaoEstudo()
-            },
-            onTestarNotificacaoNativa = {
-                if (!BatNotificationHelper.hasPermission(context)) {
-                    requestNotificationPermissionIfNeeded()
-                    globalFeedback = "Autorize as notificações primeiro e toque em Testar novamente."
-                } else {
-                    val ok = BatNotificationHelper.sendTestNotification(context)
-                    globalFeedback = if (ok) {
-                        "Notificação enviada! Veja na barra de notificações do celular."
-                    } else {
-                        "Ative as notificações nas Configurações do Android."
-                    }
-                }
+            onEntrarEmCombate = { sigla ->
+                concursoQuestoes = sigla
+                activeTab = BatTab.QUESTOES
             },
             onDismiss = { showNotificacoesSheet = false }
         )

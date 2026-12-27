@@ -1,14 +1,18 @@
 package br.com.batcaverna.app.ui.screens
 
 import android.annotation.SuppressLint
+import android.net.Uri
 import android.webkit.CookieManager
 import android.webkit.PermissionRequest
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -26,17 +30,20 @@ import androidx.compose.ui.viewinterop.AndroidView
 import br.com.batcaverna.app.data.SessionManager
 import br.com.batcaverna.app.ui.components.BatOfficialLogo
 import br.com.batcaverna.app.ui.theme.*
+import com.google.gson.Gson
 
 /**
  * Container responsivo integrado para módulos complementares da plataforma
  * (Chat & Squad, Redação, Cronograma, Música, Progresso, Novidades, Config, Tickets, Admin).
  *
- * - Modo `embeddedInShell = true`: renderiza dentro do layout principal mantendo o
- *   TopBar oficial e o Dock Flutuante visíveis, ocultando via CSS o cabeçalho/rodapé móvel
- *   duplicado da Web para uma experiência 100% contínua.
- * - Modo `embeddedInShell = false`: tela secundária com barra própria e botão Voltar
- *   (usada para subpáginas como Trilha/Edital de um concurso).
- * - Libera recursos do WebView no `DisposableEffect` para evitar memory leaks.
+ * Correções críticas aplicadas:
+ * - Hidrata `localStorage["batcaverna-auth"]` com o usuário autenticado do SessionManager
+ *   para que Chat, Suporte Admin e demais páginas nunca fiquem com `user = null`.
+ * - Re-sincroniza cookies frescos antes de carregar cada rota.
+ * - Ancora o `DynamicIsland` no topo (`top: 8px`) logo abaixo do cabeçalho BatCaverna e
+ *   empurra `<main>` quando a música está ativa (sem flutuar no meio da tela!).
+ * - Suporta seletor de arquivos nativo (`onShowFileChooser`) para fotos/áudios no Chat e Perfil.
+ * - Libera o WebView no `DisposableEffect` evitando memory leaks.
  */
 @Composable
 fun WebModuleScreen(
@@ -50,6 +57,15 @@ fun WebModuleScreen(
     val fullUrl = "https://estudo-tan.vercel.app$cleanPath"
     var carregando by remember(fullUrl) { mutableStateOf(true) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var pendingFileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
+
+    val filePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        val cb = pendingFileCallback
+        pendingFileCallback = null
+        cb?.onReceiveValue(if (uri != null) arrayOf(uri) else null)
+    }
 
     BackHandler(enabled = !embeddedInShell || (webViewRef?.canGoBack() == true)) {
         val wv = webViewRef
@@ -62,6 +78,8 @@ fun WebModuleScreen(
 
     DisposableEffect(Unit) {
         onDispose {
+            pendingFileCallback?.onReceiveValue(null)
+            pendingFileCallback = null
             webViewRef?.apply {
                 stopLoading()
                 webChromeClient = null
@@ -141,8 +159,19 @@ fun WebModuleScreen(
                         configureSecureWebView(
                             webView = this,
                             sessionManager = sessionManager,
-                            hideWebShellChrome = embeddedInShell
-                        ) { carregando = false }
+                            hideWebShellChrome = embeddedInShell,
+                            onRequestFile = { callback, mimeTypes ->
+                                pendingFileCallback?.onReceiveValue(null)
+                                pendingFileCallback = callback
+                                val mimes = mimeTypes.ifEmpty { arrayOf("image/*", "audio/*", "*/*") }
+                                runCatching { filePickerLauncher.launch(mimes) }
+                                    .onFailure {
+                                        pendingFileCallback = null
+                                        callback.onReceiveValue(null)
+                                    }
+                            },
+                            onLoaded = { carregando = false }
+                        )
                         webViewRef = this
                         loadUrl(fullUrl)
                     }
@@ -157,6 +186,7 @@ private fun configureSecureWebView(
     webView: WebView,
     sessionManager: SessionManager,
     hideWebShellChrome: Boolean,
+    onRequestFile: (ValueCallback<Array<Uri>>, Array<String>) -> Unit,
     onLoaded: () -> Unit
 ) {
     val cm = CookieManager.getInstance()
@@ -182,7 +212,7 @@ private fun configureSecureWebView(
         useWideViewPort = true
         loadWithOverviewMode = true
         allowFileAccess = false
-        allowContentAccess = false
+        allowContentAccess = true
         mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         mediaPlaybackRequiresUserGesture = false
         javaScriptCanOpenWindowsAutomatically = false
@@ -197,7 +227,20 @@ private fun configureSecureWebView(
                 request?.deny()
             }
         }
+
+        override fun onShowFileChooser(
+            webView: WebView?,
+            filePathCallback: ValueCallback<Array<Uri>>?,
+            fileChooserParams: FileChooserParams?
+        ): Boolean {
+            if (filePathCallback == null) return false
+            val accept = fileChooserParams?.acceptTypes?.filter { it.isNotBlank() }?.toTypedArray() ?: emptyArray()
+            onRequestFile(filePathCallback, accept)
+            return true
+        }
     }
+
+    val userForStorageJson = rememberSerializedAuthStore(sessionManager)
 
     webView.webViewClient = object : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
@@ -215,24 +258,56 @@ private fun configureSecureWebView(
         }
 
         override fun onPageFinished(view: WebView?, url: String?) {
-            val js = if (hideWebShellChrome) {
+            val hydrateJs = if (userForStorageJson != null) {
+                "try{if(!localStorage.getItem('batcaverna-auth')||localStorage.getItem('batcaverna-auth').indexOf('\"user\":null')!==-1){localStorage.setItem('batcaverna-auth', $userForStorageJson);}}catch(e){}"
+            } else ""
+
+            val shellCssJs = if (hideWebShellChrome) {
                 """
-                (function(){
-                  document.documentElement.style.overflowX='hidden';
-                  document.body.style.overflowX='hidden';
-                  if(!document.getElementById('bat-native-shell-css')){
-                    var s=document.createElement('style');
-                    s.id='bat-native-shell-css';
-                    s.textContent='header.lg\\:hidden, nav[aria-label="Navegação rápida móvel"]{display:none!important;} main{padding-top:8px!important;padding-bottom:112px!important;}';
-                    document.head.appendChild(s);
-                  }
-                })();
+                if(!document.getElementById('bat-native-shell-css')){
+                  var s=document.createElement('style');
+                  s.id='bat-native-shell-css';
+                  s.textContent='header.lg\\:hidden, nav[aria-label="Navegação rápida móvel"]{display:none!important;} [data-bat-dynamic-island="true"]{top:8px!important;} main{padding-top:8px!important;padding-bottom:112px!important;} main[data-player-active="true"]{padding-top:76px!important;}';
+                  document.head.appendChild(s);
+                }
                 """.trimIndent()
             } else {
-                "(function(){document.documentElement.style.overflowX='hidden';document.body.style.overflowX='hidden';})();"
+                ""
             }
-            view?.evaluateJavascript(js, null)
+
+            val fullJs = """
+                (function(){
+                  $hydrateJs
+                  document.documentElement.style.overflowX='hidden';
+                  document.body.style.overflowX='hidden';
+                  $shellCssJs
+                })();
+            """.trimIndent()
+
+            view?.evaluateJavascript(fullJs, null)
             onLoaded()
         }
     }
+}
+
+private fun rememberSerializedAuthStore(sessionManager: SessionManager): String? {
+    val u = sessionManager.getUser() ?: return null
+    val payload = mapOf(
+        "state" to mapOf(
+            "user" to mapOf(
+                "id" to u.id,
+                "nome" to u.nome,
+                "apelido" to u.apelido,
+                "email" to u.email,
+                "role" to u.role,
+                "xp_total" to u.xp_total,
+                "nivel_atual" to u.nivel_atual,
+                "streak_dias" to u.streak_dias,
+                "avatar_url" to u.avatar_url
+            )
+        ),
+        "version" to 0
+    )
+    val gson = Gson()
+    return gson.toJson(gson.toJson(payload))
 }

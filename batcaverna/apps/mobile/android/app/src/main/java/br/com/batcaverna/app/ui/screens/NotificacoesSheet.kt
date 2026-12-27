@@ -15,7 +15,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -27,7 +26,7 @@ import kotlinx.coroutines.launch
 /**
  * Central de Notificações Nativa do BatCaverna (ModalBottomSheet).
  * Integra-se diretamente a `/api/usuarios/me/notificacoes` com ação rápida "Entrar em Combate"
- * quando um amigo começa a estudar.
+ * direcionando para uma tela de estudo real (respeitando o sistema anti-farm).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -35,8 +34,7 @@ fun NotificacoesSheet(
     api: BatCavernaApi,
     notificacoes: List<NotificacaoItem>,
     onNotificacoesChanged: (List<NotificacaoItem>, Int) -> Unit,
-    onEntrarEmCombate: () -> Unit,
-    onTestarNotificacaoNativa: () -> Unit,
+    onEntrarEmCombate: (String?) -> Unit,
     onDismiss: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -103,38 +101,6 @@ fun NotificacoesSheet(
                     IconButton(onClick = { recarregar() }) {
                         Icon(Icons.Rounded.Refresh, contentDescription = "Atualizar", tint = BatTextSecondary)
                     }
-                }
-            }
-
-            // Barra rápida para testar alerta nativo no dispositivo
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = BatCard,
-                border = BorderStroke(1.dp, BatBorder),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 6.dp)
-                    .clickable(onClick = onTestarNotificacaoNativa)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = BatGold, modifier = Modifier.size(18.dp))
-                        Text(
-                            text = "Testar notificação na barra do Android",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = BatText
-                        )
-                    }
-                    Text("Testar", fontSize = 12.sp, fontWeight = FontWeight.Black, color = BatGold)
                 }
             }
 
@@ -246,7 +212,7 @@ fun NotificacoesSheet(
                                                 try { api.marcarNotificacaoLida(n.id) } catch (_: Exception) {}
                                             }
                                             onDismiss()
-                                            onEntrarEmCombate()
+                                            onEntrarEmCombate(n.dados_extra?.concurso)
                                         },
                                         shape = RoundedCornerShape(10.dp),
                                         colors = ButtonDefaults.buttonColors(containerColor = BatGold, contentColor = BatBg),
@@ -254,7 +220,7 @@ fun NotificacoesSheet(
                                     ) {
                                         Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Entrar em Combate (+20% XP)", fontWeight = FontWeight.Black, fontSize = 12.sp)
+                                        Text("Estudar Agora (+10% XP)", fontWeight = FontWeight.Black, fontSize = 12.sp)
                                     }
                                 }
                             }

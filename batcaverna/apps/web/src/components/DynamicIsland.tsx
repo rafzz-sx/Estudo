@@ -371,7 +371,10 @@ export function DynamicIsland() {
   return (
     <>
       {!musica ? null : minimizado ? (
-        <div className="fixed top-14 right-3 z-40 sm:top-15 sm:right-4 lg:top-4 lg:right-6">
+        <div
+          data-bat-dynamic-island="true"
+          className="fixed top-14 right-3 z-40 sm:top-15 sm:right-4 lg:top-4 lg:right-6"
+        >
           <button
             onClick={alternarMinimizado}
             className="group flex items-center gap-2 rounded-full border py-1.5 pl-1.5 pr-3 shadow-2xl backdrop-blur-2xl transition-all duration-300 hover:scale-105 active:scale-95 cursor-pointer"
@@ -407,6 +410,7 @@ export function DynamicIsland() {
         </div>
       ) : (
         <div
+          data-bat-dynamic-island="true"
           className={`fixed top-14 left-1/2 z-40 -translate-x-1/2 transition-all duration-500 ease-out sm:top-15 lg:top-4 ${
             expandido ? "w-[min(94vw,26.5rem)]" : "w-[min(90vw,22rem)]"
           }`}

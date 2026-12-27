@@ -37,17 +37,12 @@ import br.com.batcaverna.app.ui.theme.*
 import coil.compose.AsyncImage
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import java.util.Calendar
 
 @Composable
 fun DashboardScreen(
     api: BatCavernaApi,
     user: UserProfile,
-    studyActive: Boolean,
-    studySeconds: Long,
-    studyMultiplicador: Double,
-    sincroniaAtiva: Boolean,
-    onToggleStudy: () -> Unit,
-    onStartStudy: () -> Unit,
     onUserUpdated: (UserProfile) -> Unit,
     onRevisoesCountUpdated: (Int) -> Unit,
     onGoQuestoes: (String?) -> Unit,
@@ -56,15 +51,26 @@ fun DashboardScreen(
     onGoCaderno: () -> Unit,
     onGoBizus: (String?) -> Unit,
     onGoConcursos: () -> Unit,
+    onConversarAmigo: (String) -> Unit,
     onOpenWebModule: (String, String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     var painel by remember { mutableStateOf<PainelData?>(null) }
     var concursos by remember { mutableStateOf<List<ConcursoItem>>(emptyList()) }
     var amigosRadar by remember { mutableStateOf<AmigosEstudandoData?>(null) }
+    var tempoEstudoHoje by remember { mutableLongStateOf(0L) }
     var concursoFoco by remember { mutableStateOf<String?>(null) }
     var carregando by remember { mutableStateOf(true) }
     var erro by remember { mutableStateOf<String?>(null) }
+    var miniPerfilAmigoId by remember { mutableStateOf<String?>(null) }
+
+    val saudacao = remember {
+        when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
+            in 5..11 -> "Bom dia"
+            in 12..17 -> "Boa tarde"
+            else -> "Boa noite"
+        }
+    }
 
     fun carregar(siglaAlvo: String? = concursoFoco) {
         scope.launch {
@@ -75,6 +81,7 @@ fun DashboardScreen(
                 val painelDef = async { api.getPainel(siglaAlvo) }
                 val concDef = async { api.getConcursos() }
                 val amigosDef = async { api.getAmigosEstudando() }
+                val studyDef = async { api.getStudyStatus() }
 
                 val meRes = meDef.await()
                 if (meRes.isSuccessful && meRes.body()?.data != null) {
@@ -100,6 +107,11 @@ fun DashboardScreen(
                 if (aRes.isSuccessful && aRes.body()?.data != null) {
                     amigosRadar = aRes.body()!!.data
                 }
+
+                val sRes = studyDef.await()
+                if (sRes.isSuccessful && sRes.body()?.data != null) {
+                    tempoEstudoHoje = sRes.body()!!.data!!.tempo_estudo_hoje_segundos
+                }
             } catch (_: Exception) {
                 erro = "Não foi possível sincronizar o painel. Verifique sua internet."
             } finally {
@@ -111,7 +123,7 @@ fun DashboardScreen(
     LaunchedEffect(Unit) { carregar() }
 
     val nivelInfo = user.nivel_info
-    val progressoXp = ((nivelInfo?.progresso ?: 0.0) / 100.0).toFloat().coerceIn(0f, 1f)
+    val progressoXp = ((nivelInfo?.progressoPercentual ?: 0.0) / 100.0).toFloat().coerceIn(0f, 1f)
 
     val pulse = rememberInfiniteTransition(label = "radar_pulse")
     val liveAlpha by pulse.animateFloat(
@@ -128,7 +140,7 @@ fun DashboardScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 108.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // ─── Hero do Estudante ───────────────────────────────
+        // ─── Hero do Estudante (fiel à Dashboard Web) ────────
         item {
             Surface(
                 shape = RoundedCornerShape(22.dp),
@@ -152,15 +164,31 @@ fun DashboardScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = saudacao.uppercase(),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 1.4.sp,
+                                    color = BatGold
+                                )
+                                if (user.role == "admin") {
+                                    Surface(shape = RoundedCornerShape(6.dp), color = BatGoldSoft) {
+                                        Text(
+                                            text = "ADMIN",
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Black,
+                                            color = BatGold,
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                }
+                            }
                             Text(
-                                text = "CENTRAL DE OPERAÇÕES",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = 1.4.sp,
-                                color = BatGold
-                            )
-                            Text(
-                                text = "Olá, ${user.apelido.ifBlank { user.nome.substringBefore(" ") }}",
+                                text = "Bem-vindo, ${user.apelido.ifBlank { user.nome.substringBefore(" ") }}",
                                 style = MaterialTheme.typography.headlineMedium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -207,7 +235,43 @@ fun DashboardScreen(
                         }
                     }
 
-                    // Barra de XP
+                    // Contagem regressiva para a prova (quando disponível)
+                    painel?.dias_para_prova?.let { dias ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (painel?.reta_final == true) BatGoldSoft else BatBgSecondary,
+                            border = BorderStroke(
+                                1.dp,
+                                if (painel?.reta_final == true) BatGold.copy(alpha = 0.6f) else BatBorder
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (painel?.reta_final == true) {
+                                        "🔥 RETA FINAL • ${painel?.concurso?.sigla ?: ""}"
+                                    } else {
+                                        "Contagem para ${painel?.concurso?.sigla ?: "sua prova"}"
+                                    },
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (painel?.reta_final == true) BatGold else BatTextSecondary
+                                )
+                                Text(
+                                    text = "$dias dias",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = BatGold
+                                )
+                            }
+                        }
+                    }
+
+                    // Barra de XP corrigida (usa progresso_percentual real da API)
                     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -233,87 +297,6 @@ fun DashboardScreen(
                                 .clip(RoundedCornerShape(99.dp)),
                             color = BatGold,
                             trackColor = BatBgSecondary
-                        )
-                    }
-                }
-            }
-        }
-
-        // ─── Sessão de Estudo Ao Vivo (Sincronizada com a Web + Notificação p/ Amigos) ─
-        item {
-            BatSurfaceCard(
-                borderColor = if (studyActive) {
-                    if (sincroniaAtiva) BatGold.copy(alpha = 0.65f) else BatGreen.copy(alpha = 0.55f)
-                } else BatBorder,
-                containerColor = if (studyActive) Color(0xFF141B16) else BatCard
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .alpha(if (studyActive) liveAlpha else 0.45f)
-                                    .clip(CircleShape)
-                                    .background(if (studyActive) BatGreen else BatTextMuted)
-                            )
-                            Text(
-                                text = if (studyActive) {
-                                    if (sincroniaAtiva) "EM COMBATE • SINCRONIA +20% XP" else "SESSÃO DE ESTUDO ATIVA"
-                                } else "CRONÔMETRO DE ESTUDO",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Black,
-                                letterSpacing = 0.8.sp,
-                                color = if (studyActive) {
-                                    if (sincroniaAtiva) BatGold else BatGreen
-                                } else BatTextMuted
-                            )
-                        }
-
-                        if (studyActive) {
-                            Text(
-                                text = "${formatarCronometro(studySeconds)}  •  ${"%.1f".format(studyMultiplicador)}x XP",
-                                fontSize = 20.sp,
-                                fontWeight = FontWeight.Black,
-                                color = BatText
-                            )
-                        } else {
-                            Text(
-                                text = "Ative para registrar horas, ganhar XP e avisar seu esquadrão",
-                                fontSize = 12.sp,
-                                color = BatTextSecondary
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.width(10.dp))
-
-                    Button(
-                        onClick = onToggleStudy,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (studyActive) BatRedSoft else BatGold,
-                            contentColor = if (studyActive) BatRed else BatBg
-                        ),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (studyActive) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = if (studyActive) "Parar" else "Iniciar",
-                            fontWeight = FontWeight.Black,
-                            fontSize = 13.sp
                         )
                     }
                 }
@@ -347,13 +330,11 @@ fun DashboardScreen(
                                 color = BatGreen
                             )
                         }
-                        if (!studyActive) {
-                            TextButton(
-                                onClick = onStartStudy,
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                            ) {
-                                Text("Entrar (+20% XP)", color = BatGold, fontSize = 11.sp, fontWeight = FontWeight.Black)
-                            }
+                        TextButton(
+                            onClick = { onGoQuestoes(concursoFoco) },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                        ) {
+                            Text("Treinar junto", color = BatGold, fontSize = 11.sp, fontWeight = FontWeight.Black)
                         }
                     }
 
@@ -361,10 +342,12 @@ fun DashboardScreen(
 
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         items(amigosOnline, key = { it.id }) { amigo ->
+                            val amigoAvatar = rememberBatImageModel(amigo.avatar_url)
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = BatBgSecondary,
-                                border = BorderStroke(1.dp, BatBorder)
+                                border = BorderStroke(1.dp, BatBorder),
+                                modifier = Modifier.clickable { miniPerfilAmigoId = amigo.id }
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -378,9 +361,9 @@ fun DashboardScreen(
                                             .background(BatGoldSoft),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        if (!amigo.avatar_url.isNullOrBlank() && amigo.avatar_url.startsWith("https://")) {
+                                        if (amigoAvatar != null) {
                                             AsyncImage(
-                                                model = amigo.avatar_url,
+                                                model = amigoAvatar,
                                                 contentDescription = amigo.apelido,
                                                 contentScale = ContentScale.Crop,
                                                 modifier = Modifier.fillMaxSize().clip(CircleShape)
@@ -415,7 +398,7 @@ fun DashboardScreen(
             }
         }
 
-        // ─── Seletor Rápido de Concurso Foco ─────────────────
+        // ─── Seletor Rápido de Concurso Foco (persiste no perfil) ──
         if (concursos.isNotEmpty()) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -432,6 +415,11 @@ fun DashboardScreen(
                                 onClick = {
                                     concursoFoco = c.sigla
                                     carregar(c.sigla)
+                                    scope.launch {
+                                        try {
+                                            api.putConcursosFavoritos(ConcursosFavoritosRequest(listOf(c.sigla.uppercase())))
+                                        } catch (_: Exception) {}
+                                    }
                                 },
                                 label = {
                                     Text(
@@ -453,7 +441,7 @@ fun DashboardScreen(
             }
         }
 
-        // ─── Métricas Principais ─────────────────────────────
+        // ─── Métricas Principais (com Tempo Real Hoje!) ──────
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
@@ -461,8 +449,8 @@ fun DashboardScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     StatBadge(
-                        label = "Questões",
-                        value = "${user.totalQuestoesEfetivo}",
+                        label = "Estudo Hoje",
+                        value = formatarTempoEstudo(tempoEstudoHoje),
                         accent = BatGold,
                         modifier = Modifier.weight(1f)
                     )
@@ -497,40 +485,63 @@ fun DashboardScreen(
             }
         }
 
-        // ─── Projeção de Nota (se disponível) ────────────────
+        // ─── Projeção de Nota (fiel à Web, inclusive estado <15q) ──
         val projecao = painel?.projecao
-        if (projecao?.disponivel == true && projecao.nota_projetada != null) {
+        if (projecao != null) {
             item {
                 BatSurfaceCard(borderColor = BatBlue.copy(alpha = 0.45f)) {
                     Text(
-                        text = "PROJEÇÃO DE DESEMPENHO (${painel?.concurso?.sigla ?: ""})",
+                        text = "PROJEÇÃO DE NOTA (${painel?.concurso?.sigla ?: ""})",
                         style = MaterialTheme.typography.labelSmall,
                         color = BatBlue
                     )
                     Spacer(modifier = Modifier.height(6.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Bottom
-                    ) {
-                        Text(
-                            text = "${"%.1f".format(projecao.nota_projetada)} ${projecao.escala ?: "%"}",
-                            fontSize = 24.sp,
-                            fontWeight = FontWeight.Black,
-                            color = BatGold
-                        )
-                        projecao.nota_corte?.let { corte ->
+                    if (projecao.disponivel && projecao.nota_projetada != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.Bottom
+                        ) {
                             Text(
-                                text = "Corte ref.: ${"%.1f".format(corte)}",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = BatTextSecondary
+                                text = "${"%.1f".format(projecao.nota_projetada)}%",
+                                fontSize = 24.sp,
+                                fontWeight = FontWeight.Black,
+                                color = if (projecao.atingiu) BatGreen else BatGold
                             )
+                            projecao.referencia?.let { corte ->
+                                Text(
+                                    text = "Corte ref.: ${"%.0f".format(corte)}%",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = BatTextSecondary
+                                )
+                            }
                         }
-                    }
-                    if (!projecao.mensagem.isNullOrBlank()) {
+                        val textoMeta = when {
+                            projecao.atingiu -> "Acima da nota de corte de referência!"
+                            projecao.faltam != null && projecao.faltam > 0 -> "Faltam ${"%.1f".format(projecao.faltam)} pts para o corte de referência."
+                            else -> projecao.ressalva_referencia ?: "Base: ${projecao.base_respostas} questões respondidas."
+                        }
                         Spacer(modifier = Modifier.height(4.dp))
-                        Text(projecao.mensagem, fontSize = 12.sp, color = BatTextSecondary)
+                        Text(textoMeta, fontSize = 12.sp, color = BatTextSecondary)
+                    } else {
+                        val minQ = projecao.minimo_questoes.coerceAtLeast(1)
+                        val prog = (projecao.base_respostas.toFloat() / minQ).coerceIn(0f, 1f)
+                        Text(
+                            text = "Responda ao menos $minQ questões deste concurso (${projecao.base_respostas}/$minQ) para liberar sua projeção realista.",
+                            fontSize = 12.sp,
+                            color = BatTextSecondary
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        LinearProgressIndicator(
+                            progress = { prog },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(99.dp)),
+                            color = BatBlue,
+                            trackColor = BatBgSecondary
+                        )
                     }
                 }
             }
@@ -609,7 +620,7 @@ fun DashboardScreen(
             }
         }
 
-        // ─── Radar de Pontos Fracos ──────────────────────────
+        // ─── Radar de Pontos Fracos (clicável para treinar) ──
         val fracos = painel?.radar?.fracos.orEmpty()
         if (fracos.isNotEmpty()) {
             item {
@@ -625,6 +636,8 @@ fun DashboardScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onGoQuestoes(concursoFoco) }
                                 .padding(vertical = 6.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
@@ -704,6 +717,17 @@ fun DashboardScreen(
                 }
             }
         }
+    }
+
+    val alvoAmigo = miniPerfilAmigoId
+    if (alvoAmigo != null) {
+        MiniPerfilModal(
+            api = api,
+            targetUserId = alvoAmigo,
+            currentUserId = user.id,
+            onConversar = onConversarAmigo,
+            onDismiss = { miniPerfilAmigoId = null }
+        )
     }
 }
 

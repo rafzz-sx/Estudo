@@ -102,17 +102,6 @@ fun SimuladoScreen(
         }
     }
 
-    LaunchedEffect(simuladoAtivo?.simulado_id) {
-        val sim = simuladoAtivo ?: return@LaunchedEffect
-        segundosRestantes = sim.duracao_minutos * 60
-        segundosDecorridos = 0
-        while (simuladoAtivo != null && segundosRestantes > 0) {
-            delay(1000L)
-            segundosRestantes -= 1
-            segundosDecorridos += 1
-        }
-    }
-
     fun finalizarProva() {
         val sim = simuladoAtivo ?: return
         carregando = true
@@ -140,6 +129,20 @@ fun SimuladoScreen(
             } finally {
                 carregando = false
             }
+        }
+    }
+
+    LaunchedEffect(simuladoAtivo?.simulado_id) {
+        val sim = simuladoAtivo ?: return@LaunchedEffect
+        segundosRestantes = sim.duracao_minutos * 60
+        segundosDecorridos = 0
+        while (simuladoAtivo != null && segundosRestantes > 0) {
+            delay(1000L)
+            segundosRestantes -= 1
+            segundosDecorridos += 1
+        }
+        if (simuladoAtivo != null && segundosRestantes == 0) {
+            finalizarProva()
         }
     }
 

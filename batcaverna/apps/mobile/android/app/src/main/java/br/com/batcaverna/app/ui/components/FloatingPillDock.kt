@@ -57,15 +57,16 @@ enum class BatTab(
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector,
     val webPath: String? = null,
-    val adminOnly: Boolean = false
+    val adminOnly: Boolean = false,
+    val isStudyRoute: Boolean = false
 ) {
     INICIO("inicio", "Início", "Plano de Hoje", Icons.Rounded.Home, Icons.Outlined.Home),
-    QUESTOES("questoes", "Questões", "Banco de Questões", Icons.Rounded.Quiz, Icons.Outlined.Quiz),
-    SIMULADO("simulado", "Simulado", "Simulados", Icons.Rounded.Timer, Icons.Outlined.Timer),
-    REVISOES("revisoes", "Revisões", "Revisões Espaçadas", Icons.Rounded.Replay, Icons.Outlined.Replay),
-    CADERNO("caderno", "Caderno", "Caderno de Erros", Icons.AutoMirrored.Rounded.MenuBook, Icons.AutoMirrored.Outlined.MenuBook),
+    QUESTOES("questoes", "Questões", "Banco de Questões", Icons.Rounded.Quiz, Icons.Outlined.Quiz, isStudyRoute = true),
+    SIMULADO("simulado", "Simulado", "Simulados", Icons.Rounded.Timer, Icons.Outlined.Timer, isStudyRoute = true),
+    REVISOES("revisoes", "Revisões", "Revisões Espaçadas", Icons.Rounded.Replay, Icons.Outlined.Replay, isStudyRoute = true),
+    CADERNO("caderno", "Caderno", "Caderno de Erros", Icons.AutoMirrored.Rounded.MenuBook, Icons.AutoMirrored.Outlined.MenuBook, isStudyRoute = true),
     BIZUS("bizus", "Bizus", "Bizus & Macetes", Icons.Rounded.Bolt, Icons.Outlined.Bolt),
-    REDACAO("redacao", "Redação", "Redação Multi-Banca", Icons.Rounded.EditNote, Icons.Outlined.EditNote, webPath = "/redacao"),
+    REDACAO("redacao", "Redação", "Redação Multi-Banca", Icons.Rounded.EditNote, Icons.Outlined.EditNote, webPath = "/redacao", isStudyRoute = true),
     CRONOGRAMA("cronograma", "Cronog.", "Cronograma", Icons.Rounded.CalendarMonth, Icons.Outlined.CalendarMonth, webPath = "/cronograma"),
     CHAT("chat", "Chat", "Chat & Squad", Icons.Rounded.Forum, Icons.Outlined.Forum, webPath = "/chat"),
     RANKING("ranking", "Ranking", "Ranking", Icons.Rounded.EmojiEvents, Icons.Outlined.EmojiEvents),
@@ -368,9 +369,10 @@ private fun DockTabItem(
                         ),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (!userAvatarUrl.isNullOrBlank() && userAvatarUrl.startsWith("https://")) {
+                    val avatarModel = rememberBatImageModel(userAvatarUrl)
+                    if (avatarModel != null) {
                         AsyncImage(
-                            model = userAvatarUrl,
+                            model = avatarModel,
                             contentDescription = "Perfil",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize().clip(CircleShape)

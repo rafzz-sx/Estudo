@@ -23,9 +23,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import br.com.batcaverna.app.data.*
 import br.com.batcaverna.app.ui.components.BatSurfaceCard
+import br.com.batcaverna.app.ui.components.MiniPerfilModal
 import br.com.batcaverna.app.ui.components.formatarTempoEstudo
+import br.com.batcaverna.app.ui.components.rememberBatImageModel
 import br.com.batcaverna.app.ui.theme.*
 import coil.compose.AsyncImage
+import kotlinx.coroutines.launch
 
 private val CONCURSOS_RANKING_CHIPS = listOf(
     "geral" to "Geral",
@@ -43,20 +46,27 @@ private val CONCURSOS_RANKING_CHIPS = listOf(
 @Composable
 fun RankingConcursosScreen(
     api: BatCavernaApi,
+    currentUserId: String = "",
     abaInicial: String = "ranking",
     onTreinarConcurso: (String) -> Unit,
     onSimuladoConcurso: (String) -> Unit = onTreinarConcurso,
     onBizusConcurso: (String) -> Unit = onTreinarConcurso,
-    onAbrirEditalWeb: (String, String) -> Unit = { _, _ -> }
+    onAbrirEditalWeb: (String, String) -> Unit = { _, _ -> },
+    onConversarAmigo: (String) -> Unit = {}
 ) {
+    val scope = rememberCoroutineScope()
     var aba by remember { mutableStateOf(abaInicial) }
-    var tipoRanking by remember { mutableStateOf("questoes") }
+    var tipoRanking by remember { mutableStateOf("tempo_estudo") }
     var periodoRanking by remember { mutableStateOf("geral") }
     var concursoRanking by remember { mutableStateOf("geral") }
 
     var ranking by remember { mutableStateOf<List<RankingEntry>>(emptyList()) }
     var concursos by remember { mutableStateOf<List<ConcursoItem>>(emptyList()) }
+    var concursosAlvo by remember { mutableStateOf<Set<String>>(emptySet()) }
     var carregando by remember { mutableStateOf(true) }
+
+    // Mini-Perfil nativo ao clicar em qualquer estudante no Ranking
+    var miniPerfilUserId by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(abaInicial) {
         aba = abaInicial
@@ -78,6 +88,10 @@ fun RankingConcursosScreen(
                 val res = api.getConcursos()
                 if (res.isSuccessful && res.body()?.data != null) {
                     concursos = res.body()!!.data!!
+                }
+                val favRes = api.getConcursosFavoritos()
+                if (favRes.isSuccessful && favRes.body()?.data != null) {
+                    concursosAlvo = favRes.body()!!.data!!.map { it.uppercase() }.toSet()
                 }
             }
         } catch (_: Exception) {
@@ -129,9 +143,9 @@ fun RankingConcursosScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     FilterChip(
-                        selected = tipoRanking == "questoes",
-                        onClick = { tipoRanking = "questoes" },
-                        label = { Text("Questões", fontSize = 12.sp, fontWeight = FontWeight.Bold) },
+                        selected = tipoRanking == "tempo_estudo",
+                        onClick = { tipoRanking = "tempo_estudo" },
+                        label = { Text("Tempo de Estudo", fontSize = 12.sp, fontWeight = FontWeight.Bold) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = BatGold,
                             selectedLabelColor = BatBg,
@@ -140,9 +154,9 @@ fun RankingConcursosScreen(
                         )
                     )
                     FilterChip(
-                        selected = tipoRanking == "tempo_estudo",
-                        onClick = { tipoRanking = "tempo_estudo" },
-                        label = { Text("Tempo de Estudo", fontSize = 12.sp, fontWeight = FontWeight.Bold) },
+                        selected = tipoRanking == "questoes",
+                        onClick = { tipoRanking = "questoes" },
+                        label = { Text("Questões", fontSize = 12.sp, fontWeight = FontWeight.Bold) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = BatGold,
                             selectedLabelColor = BatBg,
@@ -185,6 +199,13 @@ fun RankingConcursosScreen(
                         )
                     }
                 }
+
+                Text(
+                    text = "Toque em qualquer estudante para abrir o Mini-Perfil",
+                    fontSize = 11.sp,
+                    color = BatTextMuted,
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp)
+                )
             }
         }
 
@@ -195,7 +216,7 @@ fun RankingConcursosScreen(
         } else if (aba == "ranking") {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 108.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 108.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 if (ranking.isEmpty()) {
@@ -206,19 +227,27 @@ fun RankingConcursosScreen(
                     }
                 }
                 items(ranking, key = { it.user_id }) { item ->
+                    val ehVoce = currentUserId.isNotBlank() && item.user_id == currentUserId
                     val medalha = when (item.posicao) {
                         1 -> "🥇"
                         2 -> "🥈"
                         3 -> "🥉"
                         else -> "#${item.posicao}"
                     }
-                    val borda = when (item.posicao) {
-                        1 -> BatGold
-                        2 -> Color(0xFFC0C0C0)
-                        3 -> Color(0xFFCD7F32)
+                    val borda = when {
+                        ehVoce -> BatGold
+                        item.posicao == 1 -> BatGold
+                        item.posicao == 2 -> Color(0xFFC0C0C0)
+                        item.posicao == 3 -> Color(0xFFCD7F32)
                         else -> BatBorder
                     }
-                    BatSurfaceCard(borderColor = borda) {
+                    val avatarModel = rememberBatImageModel(item.avatar_url)
+
+                    BatSurfaceCard(
+                        borderColor = borda,
+                        containerColor = if (ehVoce) Color(0xFF1D1A12) else BatCard,
+                        onClick = { miniPerfilUserId = item.user_id }
+                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -239,17 +268,17 @@ fun RankingConcursosScreen(
                                 )
                             }
 
-                            // Avatar real do estudante
+                            // Foto real do estudante (suporta base64 e HTTPS!)
                             Box(
                                 modifier = Modifier
-                                    .size(36.dp)
+                                    .size(40.dp)
                                     .clip(CircleShape)
                                     .background(BatGoldSoft),
                                 contentAlignment = Alignment.Center
                             ) {
-                                if (!item.avatar_url.isNullOrBlank() && item.avatar_url.startsWith("https://")) {
+                                if (avatarModel != null) {
                                     AsyncImage(
-                                        model = item.avatar_url,
+                                        model = avatarModel,
                                         contentDescription = item.apelido,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize().clip(CircleShape)
@@ -264,14 +293,30 @@ fun RankingConcursosScreen(
                             }
 
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = item.apelido,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 15.sp,
-                                    color = BatText,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = item.apelido,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.sp,
+                                        color = BatText,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (ehVoce) {
+                                        Surface(shape = RoundedCornerShape(6.dp), color = BatGold) {
+                                            Text(
+                                                text = "Você",
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.Black,
+                                                color = BatBg,
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
+                                }
                                 Text(
                                     text = "Nv.${item.nivel_atual} • ${item.titulo_nivel}",
                                     fontSize = 12.sp,
@@ -301,29 +346,41 @@ fun RankingConcursosScreen(
             ) {
                 items(concursos, key = { it.id }) { c ->
                     val temQuestoes = c.total_questoes > 0
+                    val ehAlvo = concursosAlvo.contains(c.sigla.uppercase())
                     val coverSlug = c.sigla.lowercase().trim()
-                    val coverUrl = "https://estudo-tan.vercel.app/images/concursos/$coverSlug.jpg"
+                    val coverModel = rememberBatImageModel(
+                        c.imagem_fundo_url?.takeIf { it.isNotBlank() }
+                            ?: "https://estudo-tan.vercel.app/images/concursos/$coverSlug.jpg"
+                    )
 
                     Surface(
                         shape = RoundedCornerShape(20.dp),
                         color = BatCard,
-                        border = BorderStroke(1.dp, if (temQuestoes) BatGold.copy(alpha = 0.35f) else BatBorder),
+                        border = BorderStroke(
+                            1.dp,
+                            when {
+                                ehAlvo -> BatGold
+                                temQuestoes -> BatGold.copy(alpha = 0.3f)
+                                else -> BatBorder
+                            }
+                        ),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column {
-                            // Capa oficial cinematográfica do concurso (mesmo asset da versão Web)
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(126.dp)
+                                    .height(128.dp)
                                     .background(BatBgSecondary)
                             ) {
-                                AsyncImage(
-                                    model = coverUrl,
-                                    contentDescription = c.sigla,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
+                                if (coverModel != null) {
+                                    AsyncImage(
+                                        model = coverModel,
+                                        contentDescription = c.sigla,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
@@ -345,26 +402,40 @@ fun RankingConcursosScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    if (!c.forca.isNullOrBlank()) {
-                                        Surface(shape = RoundedCornerShape(8.dp), color = Color(0xBB0B0B0F)) {
-                                            Text(
-                                                text = c.forca.uppercase(),
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                color = BatTextSecondary,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                            )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        if (!c.forca.isNullOrBlank()) {
+                                            Surface(shape = RoundedCornerShape(8.dp), color = Color(0xBB0B0B0F)) {
+                                                Text(
+                                                    text = c.forca.uppercase(),
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = BatTextSecondary,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                )
+                                            }
+                                        }
+                                        if (ehAlvo) {
+                                            Surface(shape = RoundedCornerShape(8.dp), color = BatGold) {
+                                                Text(
+                                                    text = "⭐ SEU ALVO",
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Black,
+                                                    color = BatBg,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                )
+                                            }
                                         }
                                     }
                                     Surface(
                                         shape = RoundedCornerShape(10.dp),
-                                        color = if (temQuestoes) BatGold else Color(0xCC1E1E28)
+                                        color = if (temQuestoes) Color(0xDD14141E) else Color(0xCC1E1E28),
+                                        border = BorderStroke(1.dp, if (temQuestoes) BatGold.copy(alpha = 0.5f) else BatBorder)
                                     ) {
                                         Text(
                                             text = if (temQuestoes) "${c.total_questoes} questões" else "Em breve",
                                             fontWeight = FontWeight.Black,
                                             fontSize = 11.sp,
-                                            color = if (temQuestoes) BatBg else BatTextSecondary,
+                                            color = if (temQuestoes) BatGold else BatTextSecondary,
                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                         )
                                     }
@@ -391,7 +462,6 @@ fun RankingConcursosScreen(
                                 }
                             }
 
-                            // Ações rápidas do concurso
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -431,13 +501,31 @@ fun RankingConcursosScreen(
                                 }
 
                                 OutlinedButton(
-                                    onClick = { onAbrirEditalWeb("Guia ${c.sigla}", "/concursos/${c.sigla.lowercase()}") },
+                                    onClick = {
+                                        if (!ehAlvo) {
+                                            val novaLista = (listOf(c.sigla.uppercase()) + concursosAlvo).distinct()
+                                            concursosAlvo = novaLista.toSet()
+                                            scope.launch {
+                                                try {
+                                                    api.putConcursosFavoritos(ConcursosFavoritosRequest(novaLista))
+                                                } catch (_: Exception) {}
+                                            }
+                                        } else {
+                                            onAbrirEditalWeb("Guia ${c.sigla}", "/concursos/${c.sigla.lowercase()}")
+                                        }
+                                    },
                                     shape = RoundedCornerShape(10.dp),
-                                    border = BorderStroke(1.dp, BatBorder),
+                                    border = BorderStroke(1.dp, if (ehAlvo) BatBlue.copy(alpha = 0.6f) else BatGold.copy(alpha = 0.5f)),
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                                    modifier = Modifier.weight(0.85f)
+                                    modifier = Modifier.weight(0.95f)
                                 ) {
-                                    Text("Trilha", color = BatBlue, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
+                                    Text(
+                                        text = if (ehAlvo) "Trilha" else "Alvo",
+                                        color = if (ehAlvo) BatBlue else BatGold,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        maxLines = 1
+                                    )
                                 }
                             }
                         }
@@ -445,5 +533,17 @@ fun RankingConcursosScreen(
                 }
             }
         }
+    }
+
+    // Mini-Perfil nativo ao tocar em um estudante
+    val alvoId = miniPerfilUserId
+    if (alvoId != null) {
+        MiniPerfilModal(
+            api = api,
+            targetUserId = alvoId,
+            currentUserId = currentUserId,
+            onConversar = onConversarAmigo,
+            onDismiss = { miniPerfilUserId = null }
+        )
     }
 }

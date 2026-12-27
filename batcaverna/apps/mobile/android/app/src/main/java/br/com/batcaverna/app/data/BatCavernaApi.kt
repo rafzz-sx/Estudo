@@ -24,10 +24,33 @@ interface BatCavernaApi {
 
     // ─── Usuário & Dashboard ─────────────────────────────────
     @GET("api/usuarios/me")
-    suspend fun getMe(): Response<ApiResponse<UserProfile>>
+    suspend fun getMe(
+        @Query("completo") completo: Int? = null
+    ): Response<ApiResponse<UserProfile>>
 
     @PATCH("api/usuarios/me")
     suspend fun patchMe(@Body body: PatchPerfilRequest): Response<ApiResponse<UserProfile>>
+
+    @GET("api/usuarios/me/concursos-favoritos")
+    suspend fun getConcursosFavoritos(): Response<ApiResponse<List<String>>>
+
+    @PUT("api/usuarios/me/concursos-favoritos")
+    suspend fun putConcursosFavoritos(
+        @Body body: ConcursosFavoritosRequest
+    ): Response<ApiResponse<Any>>
+
+    @GET("api/usuarios/me/badges")
+    suspend fun getMinhasBadges(): Response<ApiResponse<MinhasBadgesData>>
+
+    @GET("api/usuarios/{id}/mini-perfil")
+    suspend fun getMiniPerfil(
+        @Path("id") id: String
+    ): Response<ApiResponse<MiniPerfilData>>
+
+    @POST("api/amizades/solicitar")
+    suspend fun solicitarAmizade(
+        @Body body: SolicitarAmizadeRequest
+    ): Response<ApiResponse<Any>>
 
     @GET("api/estudo/painel")
     suspend fun getPainel(

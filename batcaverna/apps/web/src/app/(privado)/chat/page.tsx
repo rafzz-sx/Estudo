@@ -136,20 +136,28 @@ export default function ChatPage() {
                 if (cRes.ok && !controller.signal.aborted) {
                   const cJson = await cRes.json();
                   if (cJson.success && cJson.data) {
-                    setConversaAtivaId(cJson.data.id);
-                    setVerConversaNoCelular(true);
                     const recRes = await fetchWithAuth("/api/chat/conversas", {
                       signal: controller.signal,
                     });
                     if (recRes.ok && !controller.signal.aborted) {
                       const recJson = await recRes.json();
-                      if (recJson.success) setConversas(recJson.data || []);
+                      if (recJson.success && Array.isArray(recJson.data)) {
+                        setConversas(recJson.data);
+                      }
                     }
+                    conversaAtivaIdRef.current = cJson.data.id;
+                    setConversaAtivaId(cJson.data.id);
+                    setVerConversaNoCelular(true);
                   }
                 }
               } catch {}
             }
-          } else if (lista.length > 0 && !conversaAtivaIdRef.current) {
+          } else if (
+            lista.length > 0 &&
+            !conversaAtivaIdRef.current &&
+            typeof window !== "undefined" &&
+            window.innerWidth >= 1024
+          ) {
             setConversaAtivaId(lista[0].id);
           }
         }
@@ -261,8 +269,10 @@ export default function ChatPage() {
         console.warn("Erro ao carregar mensagens:", e);
       }
     } finally {
-      pollingEmCursoRef.current = false;
-      if (!silencioso && !controller.signal.aborted) setLoadingMensagens(false);
+      if (abortMensagensRef.current === controller) {
+        pollingEmCursoRef.current = false;
+        setLoadingMensagens(false);
+      }
     }
   }, []);
 
@@ -677,10 +687,10 @@ export default function ChatPage() {
 
       {/* Painel do Chat */}
       <div
-        className={`bg-bat-bg-card border border-bat-border rounded-2xl overflow-hidden grid grid-cols-1 lg:grid-cols-12 shadow-2xl w-full max-w-full ${
+        className={`bg-bat-bg-card border border-bat-border rounded-2xl overflow-hidden grid grid-cols-1 grid-rows-1 lg:grid-cols-12 shadow-2xl w-full max-w-full ${
           verConversaNoCelular
-            ? "h-[calc(100dvh-5.5rem)] lg:h-[750px] lg:min-h-[600px]"
-            : "min-h-[560px] lg:h-[750px]"
+            ? "h-[calc(100dvh-10.5rem)] lg:h-[750px] lg:min-h-[600px]"
+            : "min-h-[540px] lg:h-[750px]"
         }`}
       >
         {/* Coluna Esquerda: Lista de Conversas */}
@@ -739,6 +749,7 @@ export default function ChatPage() {
                   <button
                     key={conv.id}
                     onClick={() => {
+                      conversaAtivaIdRef.current = conv.id;
                       setConversaAtivaId(conv.id);
                       setVerConversaNoCelular(true);
                       setConversas((prev) =>
@@ -815,7 +826,7 @@ export default function ChatPage() {
 
         {/* Coluna Direita: Thread + Compositor Isolado */}
         <div
-          className={`lg:col-span-8 flex flex-col h-full bg-bat-bg-primary/40 w-full max-w-full overflow-hidden ${
+          className={`lg:col-span-8 flex-col h-full min-h-0 bg-bat-bg-primary/40 w-full max-w-full overflow-hidden ${
             verConversaNoCelular ? "flex" : "hidden lg:flex"
           }`}
         >
@@ -925,8 +936,14 @@ export default function ChatPage() {
               />
             </>
           ) : (
-            <div className="flex-1 flex items-center justify-center p-8 text-center text-bat-text-muted">
-              Selecione uma conversa ao lado para iniciar o chat.
+            <div className="flex-1 flex flex-col items-center justify-center gap-3 p-8 text-center text-bat-text-muted">
+              <p className="text-sm">Selecione uma conversa para iniciar o chat.</p>
+              <button
+                onClick={() => setVerConversaNoCelular(false)}
+                className="lg:hidden px-4 py-2 rounded-xl bg-bat-bg-secondary border border-bat-border text-xs font-bold text-bat-gold-400 cursor-pointer"
+              >
+                ← Voltar às conversas
+              </button>
             </div>
           )}
         </div>

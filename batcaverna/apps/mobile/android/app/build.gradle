@@ -11,8 +11,8 @@ android {
         applicationId 'br.com.batcaverna.app'
         minSdk 24
         targetSdk 34
-        versionCode 41
-        versionName "3.11.0"
+        versionCode 42
+        versionName "3.11.1"
         vectorDrawables {
             useSupportLibrary true
         }
@@ -75,6 +75,12 @@ android {
                 destinoDir.mkdirs()
                 variant.outputs.all { out ->
                     if (out.outputFile != null && out.outputFile.exists()) {
+                        // Remove APKs antigos da mesma pasta para manter apenas a versão mais recente
+                        destinoDir.listFiles()?.each { arquivo ->
+                            if (arquivo.isFile() && arquivo.name.endsWith('.apk') && arquivo.name != out.outputFile.name) {
+                                arquivo.delete()
+                            }
+                        }
                         def destinoArq = new File(destinoDir, out.outputFile.name)
                         if (out.outputFile.canonicalPath != destinoArq.canonicalPath) {
                             destinoArq.bytes = out.outputFile.bytes

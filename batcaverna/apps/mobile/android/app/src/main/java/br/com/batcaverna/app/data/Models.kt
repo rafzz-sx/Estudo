@@ -1,5 +1,7 @@
 package br.com.batcaverna.app.data
 
+import com.google.gson.annotations.SerializedName
+
 data class ApiResponse<T>(
     val success: Boolean = false,
     val data: T? = null,
@@ -47,9 +49,12 @@ data class RefreshData(
 data class NivelInfo(
     val nivel: Int = 1,
     val titulo: String = "Recruta",
-    val xpAtual: Int = 0,
-    val xpProximoNivel: Int = 100,
-    val progresso: Double = 0.0
+    @SerializedName("xp_atual_no_nivel")
+    val xpAtualNoNivel: Int = 0,
+    @SerializedName("xp_necessario_proximo")
+    val xpNecessarioProximo: Int = 100,
+    @SerializedName("progresso_percentual")
+    val progressoPercentual: Double = 0.0
 )
 
 data class MateriaTop(
@@ -65,6 +70,8 @@ data class UserProfile(
     val email: String = "",
     val role: String = "user",
     val avatar_url: String? = null,
+    val banner_url: String? = null,
+    val banner_tipo: String? = null,
     val bio: String? = null,
     val xp_total: Int = 0,
     val nivel_atual: Int = 1,
@@ -95,6 +102,62 @@ data class PatchPerfilRequest(
     val bio: String? = null
 )
 
+data class ConcursosFavoritosRequest(
+    val siglas: List<String>
+)
+
+data class MinhaBadgeItem(
+    val id: String = "",
+    val nome: String = "",
+    val icone: String? = null,
+    val cor_hex: String? = null,
+    val raridade: String? = null,
+    val conquistada: Boolean = false
+)
+
+data class MinhasBadgesData(
+    val badges: List<MinhaBadgeItem> = emptyList(),
+    val total_conquistadas: Int = 0,
+    val total_catalogo: Int = 0
+)
+
+// ─── Mini-Perfil Público & Amizades ──────────────────────────
+
+data class MiniPerfilBadge(
+    val nome: String = "",
+    val icone: String? = null,
+    val cor_hex: String? = null,
+    val raridade: String? = null,
+    val descricao: String? = null
+)
+
+data class MiniPerfilData(
+    val id: String = "",
+    val nome: String = "",
+    val apelido: String = "",
+    val avatar_url: String? = null,
+    val banner_url: String? = null,
+    val banner_tipo: String? = null,
+    val bio: String? = null,
+    val nivel_atual: Int = 1,
+    val titulo_nivel: String = "Recruta",
+    val xp_total: Int = 0,
+    val streak_dias: Int = 0,
+    val maior_combo_pessoal: Int = 0,
+    val concursos_favoritos: List<String> = emptyList(),
+    val categoria_escrita: String? = null,
+    val badges: List<MiniPerfilBadge> = emptyList(),
+    val materia_mais_estudada: MateriaTop? = null,
+    val tempo_total_estudo: Long = 0L,
+    val membro_desde: String? = null,
+    val amizade_status: String? = null,
+    val amizade_id: String? = null
+)
+
+data class SolicitarAmizadeRequest(
+    val user_id_destinatario: String
+)
+
 // ─── Concursos ───────────────────────────────────────────────
 
 data class ConcursoItem(
@@ -105,6 +168,8 @@ data class ConcursoItem(
     val forca: String? = null,
     val emoji: String? = null,
     val cor_tema: String? = null,
+    val imagem_fundo_url: String? = null,
+    val tem_taf: Boolean = false,
     val frase_curta_card: String? = null,
     val total_questoes: Int = 0
 )
@@ -143,10 +208,14 @@ data class RadarResumo(
 
 data class ProjecaoNota(
     val disponivel: Boolean = false,
+    val minimo_questoes: Int = 15,
     val nota_projetada: Double? = null,
-    val nota_corte: Double? = null,
-    val escala: String? = null,
-    val mensagem: String? = null
+    val referencia: Double? = null,
+    val ressalva_referencia: String? = null,
+    val faltam: Double? = null,
+    val atingiu: Boolean = false,
+    val base_respostas: Int = 0,
+    val base_fraca: Boolean = false
 )
 
 data class PainelData(

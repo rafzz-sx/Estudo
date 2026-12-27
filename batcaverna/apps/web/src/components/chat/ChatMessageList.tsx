@@ -119,16 +119,19 @@ export const ChatMessageList = memo(function ChatMessageList({
     const el = containerRef.current;
     if (!el) return;
     const distanciaDoFundo = el.scrollHeight - el.scrollTop - el.clientHeight;
-    // Só rola suavemente para o fundo se já estiver próximo ao final ou na primeira carga
+    // Só rola suavemente dentro do próprio container (nunca rola a janela externa/WebView)
     if (distanciaDoFundo < 220 || el.scrollTop === 0) {
-      endRef.current?.scrollIntoView({ behavior: "smooth" });
+      el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
     }
   }, [mensagens]);
 
   // Força scroll ao fundo quando o usuário troca de conversa ou envia uma mensagem
   useEffect(() => {
-    if (scrollTrigger > 0) {
-      endRef.current?.scrollIntoView({ behavior: "smooth" });
+    if (scrollTrigger > 0 && containerRef.current) {
+      containerRef.current.scrollTo({
+        top: containerRef.current.scrollHeight,
+        behavior: "smooth",
+      });
     }
   }, [scrollTrigger]);
 

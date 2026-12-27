@@ -4,7 +4,7 @@ import type { ReleaseItem } from '@batcaverna/types';
  * VERSÃO ATUAL DA PLATAFORMA BATCAVERNA
  * Esta é a ÚNICA constante de referência da versão do aplicativo web.
  */
-export const CURRENT_APP_VERSION = '3.11.0';
+export const CURRENT_APP_VERSION = '3.11.1';
 
 /**
  * HISTÓRICO CANÔNICO DE ATUALIZAÇÕES DA BATCAVERNA
@@ -18,12 +18,48 @@ export const CURRENT_APP_VERSION = '3.11.0';
  */
 export const CHANGELOG_HISTORY: ReleaseItem[] = [
   {
+    versao: '3.11.1',
+    dataLancamento: '2026-12-27T16:48:00-03:00',
+    titulo: 'Mini-Perfil no Ranking, Foto & Banner Reais, Anti-Farm e Ajustes Mobile',
+    resumo:
+      'Atualização de polimento e fidelidade entre o site e o app Android: agora seu banner e fotos de perfil aparecem corretamente no Perfil e no Ranking, tocar em qualquer estudante no Ranking abre o Mini-Perfil completo, o cronômetro segue a proteção anti-farm real do site e corrigimos o posicionamento do player Dynamic Island, o Chat e o Suporte no celular.',
+    destaque: true,
+    impacto: 'patch',
+    classificacao: 'atualizacao',
+    alteracoes: [
+      {
+        id: 'app-mini-perfil-fotos-banner',
+        tipo: 'novo',
+        titulo: 'Mini-Perfil Nativo no Ranking + Fotos e Banner Reais no App',
+        descricao:
+          'Toque em qualquer estudante no Ranking ou no Radar de Estudos para abrir o Mini-Perfil completo com banner, foto, patente, insígnias, concursos alvo e botões de Adicionar Amigo ou Conversar. Também corrigimos a exibição de fotos e banners salvos no Perfil e no Dock.',
+        tag: 'Perfil & Ranking',
+      },
+      {
+        id: 'app-antifarm-cronometro-estudo',
+        tipo: 'melhoria',
+        titulo: 'Proteção Anti-Farm Real no Cronômetro do App',
+        descricao:
+          'Alinhamos o rastreamento de tempo de estudo do app Android às mesmas regras justas do site: o tempo só conta automaticamente em telas reais de estudo com atividade ativa, pausando ao sair da tela, ficar 2 minutos ocioso ou minimizar o aplicativo.',
+        tag: 'Estudo Justo',
+      },
+      {
+        id: 'fix-dynamic-island-chat-suporte-mobile',
+        tipo: 'correcao',
+        titulo: 'Correção do Dynamic Island, Tela do Chat e Suporte no Celular',
+        descricao:
+          'Ancoramos o Dynamic Island corretamente no topo logo abaixo da barra do aplicativo, eliminamos a tela preta ao abrir conversas no Chat no celular, aprimoramos a navegação do Suporte no mobile e corrigimos a barra de progresso de XP e a Projeção de Nota.',
+        tag: 'Estabilidade Mobile',
+      },
+    ],
+  },
+  {
     versao: '3.11.0',
     dataLancamento: '2026-12-27T14:40:00-03:00',
     titulo: 'Novo Visual do App Android, Dock Flutuante, Paridade Total & Notificações Nativas',
     resumo:
       'Grande evolução do aplicativo Android da BatCaverna: nova barra inferior flutuante em cápsula com animação deslizante fluida e todas as seções da plataforma, logo oficial e identidade alinhada ao site, módulos nativos de Revisões Espaçadas, Caderno de Erros, Bizus e Cronômetro de Estudo ao vivo, notificações nativas no celular quando amigos começam a estudar e salvamento de senhas pela Conta Google.',
-    destaque: true,
+    destaque: false,
     impacto: 'minor',
     classificacao: 'grande',
     alteracoes: [

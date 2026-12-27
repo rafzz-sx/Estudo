@@ -656,6 +656,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       {/* Respiro inferior 'pb-24 lg:pb-8' garante que em telas mobile a Bottom Bar
           nunca cubra os botões de ação ou o final do scroll */}
       <main
+        data-player-active={tocandoAlgo ? "true" : "false"}
         className={`flex-1 min-w-0 w-full max-w-full min-h-screen overflow-x-hidden ${
           modoZen
             ? "pb-10 pt-2"

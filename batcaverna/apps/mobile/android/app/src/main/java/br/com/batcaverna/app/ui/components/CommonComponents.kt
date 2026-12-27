@@ -5,6 +5,7 @@ import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.util.Base64
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -20,10 +21,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsNone
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -163,15 +165,52 @@ fun BatBrandWordmark(
 }
 
 /**
- * Barra superior unificada do aplicativo: Logo Oficial BatCaverna + Cronômetro Vivo + Sino de Notificações.
+ * Resolve com segurança qualquer URL de mídia da plataforma BatCaverna para o Coil:
+ * - Suporta `data:image/...;base64,...` (decodificando em ByteArray memoizado para Coil 2.6)
+ * - Suporta caminhos relativos `/images/...` (prefixando a origem oficial)
+ * - Suporta URLs completas `https://` / `http://`
+ */
+@Composable
+fun rememberBatImageModel(rawUrl: String?): Any? {
+    return remember(rawUrl) {
+        val url = rawUrl?.trim()
+        if (url.isNullOrBlank()) {
+            null
+        } else if (url.startsWith("data:image/", ignoreCase = true)) {
+            val commaIdx = url.indexOf(',')
+            if (commaIdx > 0 && commaIdx < url.length - 1) {
+                runCatching {
+                    Base64.decode(url.substring(commaIdx + 1), Base64.DEFAULT)
+                }.getOrNull()
+            } else {
+                null
+            }
+        } else if (url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true)) {
+            url
+        } else if (url.startsWith("/")) {
+            "https://estudo-tan.vercel.app$url"
+        } else {
+            null
+        }
+    }
+}
+
+/**
+ * Barra superior unificada do aplicativo: Logo Oficial BatCaverna + Indicador Anti-Farm de Estudo + Sino.
+ *
+ * Assim como no site (StudySessionWidget.tsx), NÃO existe botão manual para "farmar" minutos
+ * sem estudar: o cronômetro só ativa automaticamente em telas de estudo reais e pausa ao sair
+ * da tela, ficar 2 min ocioso ou minimizar o app.
  */
 @Composable
 fun BatAppTopBar(
     unreadNotifications: Int,
     studySessionActive: Boolean,
+    studyPaused: Boolean,
+    isInStudyRoute: Boolean,
     studySeconds: Long,
     sincroniaAtiva: Boolean = false,
-    onToggleStudy: () -> Unit,
+    onStudyBadgeClick: () -> Unit,
     onOpenNotifications: () -> Unit
 ) {
     val pulseTransition = rememberInfiniteTransition(label = "study_pulse")
@@ -181,6 +220,8 @@ fun BatAppTopBar(
         animationSpec = infiniteRepeatable(tween(850), RepeatMode.Reverse),
         label = "pulse_alpha"
     )
+
+    val contandoAgora = studySessionActive && !studyPaused && isInStudyRoute
 
     Surface(
         color = BatBg.copy(alpha = 0.96f),
@@ -200,62 +241,87 @@ fun BatAppTopBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Pílula do Cronômetro de Estudo em Tempo Real
+                // Badge fiel ao StudySessionBadge da Web (sem botão manual de farm)
                 Surface(
                     shape = CircleShape,
-                    color = if (studySessionActive) {
-                        if (sincroniaAtiva) BatGoldSoft else BatGreenSoft
-                    } else BatCard,
+                    color = when {
+                        contandoAgora && sincroniaAtiva -> BatGoldSoft
+                        contandoAgora -> BatGreenSoft
+                        studySessionActive -> BatAmberSoft
+                        else -> BatCard
+                    },
                     border = BorderStroke(
                         1.dp,
-                        if (studySessionActive) {
-                            if (sincroniaAtiva) BatGold.copy(alpha = 0.7f) else BatGreen.copy(alpha = 0.65f)
-                        } else BatBorder
+                        when {
+                            contandoAgora && sincroniaAtiva -> BatGold.copy(alpha = 0.7f)
+                            contandoAgora -> BatGreen.copy(alpha = 0.65f)
+                            studySessionActive -> BatAmber.copy(alpha = 0.55f)
+                            else -> BatBorder
+                        }
                     ),
-                    modifier = Modifier.clickable(onClick = onToggleStudy)
+                    modifier = Modifier.clickable(onClick = onStudyBadgeClick)
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        if (studySessionActive) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .alpha(pulseAlpha)
-                                    .clip(CircleShape)
-                                    .background(if (sincroniaAtiva) BatGold else BatGreen)
-                            )
-                            Text(
-                                text = formatarCronometro(studySeconds),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = if (sincroniaAtiva) BatGold else BatGreen,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                            Icon(
-                                imageVector = Icons.Rounded.Stop,
-                                contentDescription = "Finalizar estudo",
-                                tint = BatTextSecondary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.PlayArrow,
-                                contentDescription = "Iniciar estudo",
-                                tint = BatGold,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = "Estudar",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = BatText,
-                                maxLines = 1,
-                                softWrap = false
-                            )
+                        when {
+                            contandoAgora -> {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .alpha(pulseAlpha)
+                                        .clip(CircleShape)
+                                        .background(if (sincroniaAtiva) BatGold else BatGreen)
+                                )
+                                Text(
+                                    text = formatarCronometro(studySeconds),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (sincroniaAtiva) BatGold else BatGreen,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.Pause,
+                                    contentDescription = "Pausar estudo",
+                                    tint = BatTextSecondary,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
+                            studySessionActive -> {
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayArrow,
+                                    contentDescription = "Retomar em tela de estudo",
+                                    tint = BatAmber,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = if (isInStudyRoute) "Pausado" else "Fora da Trilha",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = BatAmber,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                            else -> {
+                                Icon(
+                                    imageVector = Icons.Rounded.Explore,
+                                    contentDescription = "Ir para Trilhas",
+                                    tint = BatGold,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = "Trilhas",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = BatText,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         }
                     }
                 }
@@ -525,7 +591,33 @@ fun FiguraQuestaoNativa(
     imageUrl: String?,
     descricao: String?
 ) {
-    if (imageUrl.isNullOrBlank()) return
+    val imageModel = rememberBatImageModel(imageUrl)
+    if (imageModel == null) {
+        if (!descricao.isNullOrBlank()) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                color = BatBgSecondary,
+                border = BorderStroke(1.dp, BatBorder)
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "DESCRIÇÃO DA FIGURA DA PROVA",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Black,
+                        color = BatGold
+                    )
+                    Text(
+                        text = formatarMatematicaNativa(descricao),
+                        fontSize = 12.sp,
+                        lineHeight = 18.sp,
+                        color = BatTextSecondary
+                    )
+                }
+            }
+        }
+        return
+    }
     var ampliada by remember { mutableStateOf(false) }
 
     Surface(
@@ -577,7 +669,7 @@ fun FiguraQuestaoNativa(
                 contentAlignment = Alignment.Center
             ) {
                 AsyncImage(
-                    model = imageUrl,
+                    model = imageModel,
                     contentDescription = descricao ?: "Figura da questão",
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
@@ -590,7 +682,7 @@ fun FiguraQuestaoNativa(
 
     if (ampliada) {
         FullScreenZoomImageDialog(
-            imageUrl = imageUrl,
+            imageModel = imageModel,
             descricao = descricao,
             onDismiss = { ampliada = false }
         )
@@ -599,7 +691,7 @@ fun FiguraQuestaoNativa(
 
 @Composable
 fun FullScreenZoomImageDialog(
-    imageUrl: String,
+    imageModel: Any,
     descricao: String?,
     onDismiss: () -> Unit
 ) {
@@ -634,7 +726,7 @@ fun FullScreenZoomImageDialog(
                 contentAlignment = Alignment.Center
             ) {
                 AsyncImage(
-                    model = imageUrl,
+                    model = imageModel,
                     contentDescription = descricao ?: "Figura ampliada",
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
