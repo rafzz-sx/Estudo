@@ -898,12 +898,13 @@ export const FORMATOS_OFICIAIS: Record<string, FormatoConcursoReal> = {
     duracaoHorasTexto: '4h00min',
     descricao: '50 questões objetivas · 4h00min (15 Port, 15 Mat, 15 Ciênc, 5 Ing)',
     detalhesEdital:
-      'Prova única com 50 questões: 15 Português, 15 Matemática, 15 Ciências (Física/Química) e 5 Inglês. Duração de 4 horas. Sem redação.',
+      'Prova única com 50 questões: 15 Português, 15 Matemática, 15 Ciências (10 Física e 5 Química) e 5 Inglês. Duração de 4 horas. Sem redação.',
     temRedacaoNaProvaReal: false,
     materiasEsperadas: [
       { nome: 'Português', peso: 15 },
       { nome: 'Matemática', peso: 15 },
-      { nome: 'Ciências da Natureza', peso: 15 },
+      { nome: 'Física', peso: 10 },
+      { nome: 'Química', peso: 5 },
       { nome: 'Inglês', peso: 5 },
     ],
     blocos: [
@@ -921,8 +922,8 @@ export const FORMATOS_OFICIAIS: Record<string, FormatoConcursoReal> = {
         area: 'Ciências',
         questoesTotal: 15,
         disciplinas: [
-          { nome: 'Física', sinonimos: ['Ciências da Natureza'], questoes: 8 },
-          { nome: 'Química', sinonimos: ['Ciências da Natureza'], questoes: 7 },
+          { nome: 'Física', sinonimos: ['Ciências da Natureza'], questoes: 10 },
+          { nome: 'Química', sinonimos: ['Ciências da Natureza'], questoes: 5 },
         ],
       },
       {

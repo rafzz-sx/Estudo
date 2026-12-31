@@ -571,16 +571,21 @@ def detectar_inicios(texto: str) -> tuple[str, list[re.Match]]:
 # ══════════════════════════════════════════════════════════════════
 
 # "Questão 12 — Gabarito: C" / "Questão 12 (Nº original 7ª) — Gabarito: C"
+# Usa (?!\w) para não confundir "Gabarito: Anulada" com a letra "A".
 RE_GAB_TRACO = re.compile(
-    r"^Quest[ãa]o\s+(\d+)\s*(?:\([^)]*\))?\s*[—–-]\s*Gabarito\s*:\s*\(?([A-E])\)?",
+    r"^Quest[ãa]o\s+(\d+)\s*(?:\([^)]*\))?\s*[—–-]\s*Gabarito\s*:\s*\(?([A-E])\)?(?!\w)",
+    re.M | re.I,
+)
+RE_GAB_ANULADA = re.compile(
+    r"^Quest[ãa]o\s+(\d+)\s*(?:\([^)]*\))?\s*(?:[—–-]\s*Gabarito\s*|:)\s*:?\s*(?:ANULAD[AO]|NUL[AO])\b",
     re.M | re.I,
 )
 # "Questão 51: D  (Sociologia - ...)" | "QUESTÃO 167: D"
 RE_GAB_DOISPONTOS = re.compile(
-    r"^Quest[ãa]o\s+(\d+)\s*:\s*\(?([A-E])\)?", re.M | re.I
+    r"^Quest[ãa]o\s+(\d+)\s*:\s*\(?([A-E])\)?(?!\w)", re.M | re.I
 )
 # "166: E"  (enem-2024)
-RE_GAB_NUM = re.compile(r"^\s*(\d{1,3})\s*:\s*\(?([A-E])\)?", re.M)
+RE_GAB_NUM = re.compile(r"^\s*(\d{1,3})\s*:\s*\(?([A-E])\)?(?!\w)", re.M)
 # "Explicação resumida:" | "Explicação detalhada:" | "Explicação:" |
 # "Justificativa:" | "Comentário:" | "Resolução:"
 #
@@ -636,9 +641,18 @@ def extrair_gabaritos(texto: str) -> tuple[dict[int, dict], list[dict]]:
         ]
 
     em_ordem = [
-        {"numero": n, "resposta": letra, "explicacao": None, "_pos": pos}
+        {"numero": n, "resposta": letra, "explicacao": None, "anulada": False, "_pos": pos}
         for n, letra, pos in achados
     ]
+    # Registra também questões explicitamente marcadas como "Anulada" no gabarito
+    nums_com_letra = {item["numero"] for item in em_ordem}
+    for m_an in RE_GAB_ANULADA.finditer(escopo):
+        n_an = int(m_an.group(1))
+        if n_an not in nums_com_letra:
+            em_ordem.append(
+                {"numero": n_an, "resposta": None, "explicacao": None, "anulada": True, "_pos": m_an.end()}
+            )
+    em_ordem.sort(key=lambda it: it["_pos"])
 
     # Cada explicação pertence ao gabarito imediatamente anterior a ela.
     for m in RE_GAB_EXPLICACAO.finditer(escopo):
@@ -737,7 +751,11 @@ def parear_gabaritos(
     def aplicar(q: Questao, gab: dict | None) -> None:
         if not gab:
             return
-        if not q.resposta_correta:
+        if gab.get("anulada"):
+            q.anulada = True
+            q.resposta_correta = None
+            return
+        if not q.resposta_correta and gab.get("resposta"):
             q.resposta_correta = gab["resposta"]
         if not q.explicacao_oficial and gab.get("explicacao"):
             q.explicacao_oficial = gab["explicacao"]

@@ -4,7 +4,7 @@ import type { ReleaseItem } from '@batcaverna/types';
  * VERSÃO ATUAL DA PLATAFORMA BATCAVERNA
  * Esta é a ÚNICA constante de referência da versão do aplicativo web.
  */
-export const CURRENT_APP_VERSION = '3.11.1';
+export const CURRENT_APP_VERSION = '3.12.0';
 
 /**
  * HISTÓRICO CANÔNICO DE ATUALIZAÇÕES DA BATCAVERNA
@@ -17,6 +17,42 @@ export const CURRENT_APP_VERSION = '3.11.1';
  * - 'pequena': Muda o 3º número da direita (v3.5.X) -> 🛠️ Pequena Atualização (Ajustes, design, correções)
  */
 export const CHANGELOG_HISTORY: ReleaseItem[] = [
+  {
+    versao: '3.12.0',
+    dataLancamento: '2026-12-31T08:52:00-03:00',
+    titulo: 'Arsenais Oficiais Completos: IME (2008–2026) e EAM (2020–2026)',
+    resumo:
+      'Grande expansão do Banco de Questões da BatCaverna! Adicionamos 915 questões oficiais reais com gabarito definitivo e 287 figuras, gráficos, circuitos e tirinhas em alta definição para o IME e a EAM, ultrapassando a marca de 5.000 questões ativas na plataforma.',
+    destaque: true,
+    impacto: 'minor',
+    classificacao: 'grande',
+    alteracoes: [
+      {
+        id: 'banco-ime-2008-2026',
+        tipo: 'novo',
+        titulo: 'Acervo Oficial IME 1ª Fase (2008–2026) — 621 Questões + 233 Figuras',
+        descricao:
+          '16 provas objetivas oficiais do Instituto Militar de Engenharia (Matemática, Física e Química) com fórmulas em LaTeX, gabaritos definitivos pós-recursos e 233 figuras, circuitos, diagramas físicos e estruturas orgânicas recortadas em alta definição.',
+        tag: 'IME',
+      },
+      {
+        id: 'banco-eam-2020-2026',
+        tipo: 'novo',
+        titulo: 'Acervo Oficial EAM (2020–2026) — 294 Questões + 54 Figuras',
+        descricao:
+          '6 provas oficiais da Escola de Aprendizes-Marinheiros (Português, Matemática, Física, Química e Inglês) com textos-base integrais, gabaritos definitivos e 54 figuras, tirinhas, charges, gráficos e tabelas oficiais.',
+        tag: 'EAM',
+      },
+      {
+        id: 'simulado-eam-calibrado',
+        tipo: 'melhoria',
+        titulo: 'Simulado Oficial da EAM Calibrado pelo Edital Real',
+        descricao:
+          'O bloco de Ciências do Simulado Oficial da EAM agora segue a divisão exata cobrada pela Marinha nas provas oficiais: 10 questões de Física e 5 de Química, junto com 15 de Português, 15 de Matemática e 5 de Inglês.',
+        tag: 'Simulados',
+      },
+    ],
+  },
   {
     versao: '3.11.1',
     dataLancamento: '2026-12-27T16:48:00-03:00',

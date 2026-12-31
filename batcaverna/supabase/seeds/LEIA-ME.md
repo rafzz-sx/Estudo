@@ -22,6 +22,7 @@ As questões oficiais estão divididas em arquivos SQL para facilitar a execuç�
 
 ```
 cn_01.sql      cn_02.sql                (Colégio Naval / CPACN)
+eam_01.sql                              (EAM 2020–2024, 2026 — 294 questões oficiais + 55 figuras WebP)
 eear_01.sql                             (EEAR - Especialistas da Aeronáutica)
 efomm_01.sql                            (EFOMM - Marinha Mercante)
 enem_01.sql .. enem_05.sql              (ENEM - Todas as áreas)
@@ -29,6 +30,7 @@ epcar_01.sql   epcar_02.sql             (EPCAR - Cadetes do Ar)
 esa_01.sql                              (ESA - Sargentos das Armas)
 espcex_01.sql .. espcex_03.sql          (EsPCEx 2015–2026 — 1.196 questões oficiais)
 espcex_04_vincular_figuras.sql          (EsPCEx — vincula as 250 figuras WebP após migration 038)
+ime_01.sql     ime_02.sql               (IME 2008–2019, 2023–2026 — 621 questões oficiais + 241 figuras WebP)
 ```
 
 Cada script cria os vínculos entre matérias, assuntos e concursos correspondentes e insere as questões com validação de unicidade por hash de conteúdo (`hash_conteudo`).
